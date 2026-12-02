@@ -1,0 +1,85 @@
+
+=== Hex shaft T1 (5 mm)  [-116.0 .. 131.5]  длина 247.5
+
+=== Hex shaft T2 (5 mm)  [-116.0 .. 147.0]  длина 263.0
+
+=== Hex shaft T3 (5 mm)  [-116.0 .. 147.0]  длина 263.0
+
+=== Hex shaft T4 (5 mm)  [-116.0 .. 147.0]  длина 263.0
+
+=== Hex shaft T5 (5 mm)  [-116.0 .. 184.0]  длина 300.0
+
+=== Hex shaft T6 (5 mm)  [-116.0 .. 184.0]  длина 300.0
+
+=== Hex shaft idler (5 mm)  [108.0 .. 184.0]  длина 76.0
+  90 мм: подходит, сдвиг влево 14.0Е14.0 мм (из 14.0)
+  135 мм, влево 0.0: мешает [('ROBOT SIGN holder back R (PETG)', 184.5), ('ROBOT SIGN R (red, 2 mm PLA)', 184.5), ('ROBOT SIGN holder lip R (PETG)', 185.5)]
+  135 мм, влево 29.5: мешает [('ROBOT SIGN holder back R (PETG)', 184.5), ('ROBOT SIGN R (red, 2 mm PLA)', 184.5), ('ROBOT SIGN holder lip R (PETG)', 185.5)]
+  135 мм, влево 59.0: мешает [('Corridor wall R (4 mm plywood)', 49.0)]
+
+=== Hex shaft intake motor (5 mm)  [89.3 .. 131.5]  длина 42.2
+  75 мм: подходит, сдвиг влево 0.0Е0.0 мм (из 32.8)
+  90 мм, влево 0.0: мешает [('Outer side plate R (4 mm plywood)', 177.3)]
+  90 мм, влево 23.9: мешает [('REV-41-1600 HD Hex 20:1 (intake)', 65.4)]
+  90 мм, влево 47.8: мешает [('REV-41-1600 HD Hex 20:1 (intake)', 41.5)]
+  135 мм, влево 0.0: мешает [('Outer side plate R (4 mm plywood)', 177.3)]
+  135 мм, влево 46.4: мешает [('REV-41-1600 HD Hex 20:1 (intake)', 42.9), ('Outer side plate R (4 mm plywood)', 177.4)]
+  135 мм, влево 92.8: мешает [('REV-41-1600 HD Hex 20:1 (intake)', -3.5)]
+
+=== Hex shaft turret pinion (5 mm)  [175.4 .. 230.1]  длина 54.7
+  75 мм, влево 0.0: мешает [('M3 washer (pinion shaft top)', 230.36), ('M3x8 button head screw (pinion shaft top)', 230.86)]
+  75 мм, влево 10.2: мешает [('M3 washer (pinion shaft bottom)', 172.21), ('REV-41-1300 Core Hex (turret yaw)', 172.71), ('M3x8 button head screw (pinion shaft bottom)', 173.21), ('M3 washer (pinion shaft top)', 230.21)]
+  75 мм, влево 20.3: мешает [('M3 washer (pinion shaft bottom)', 172.06), ('REV-41-1300 Core Hex (turret yaw)', 172.56), ('M3x8 button head screw (pinion shaft bottom)', 173.56)]
+  90 мм, влево 0.0: мешает [('M3 washer (pinion shaft top)', 230.36), ('M3x8 button head screw (pinion shaft top)', 230.86)]
+  90 мм, влево 17.7: мешает [('M3 washer (pinion shaft bottom)', 172.21), ('REV-41-1300 Core Hex (turret yaw)', 172.71), ('M3x8 button head screw (pinion shaft bottom)', 173.21), ('M3 washer (pinion shaft top)', 230.21)]
+  90 мм, влево 35.3: мешает [('M3 washer (pinion shaft bottom)', 172.06), ('REV-41-1300 Core Hex (turret yaw)', 172.56), ('M3x8 button head screw (pinion shaft bottom)', 173.56)]
+  135 мм, влево 0.0: мешает [('M3 washer (pinion shaft top)', 230.36), ('M3x8 button head screw (pinion shaft top)', 230.86)]
+  135 мм, влево 40.2: мешает [('M3 washer (pinion shaft bottom)', 172.21), ('REV-41-1300 Core Hex (turret yaw)', 172.71), ('M3x8 button head screw (pinion shaft bottom)', 173.21), ('M3 washer (pinion shaft top)', 230.21)]
+  135 мм, влево 80.3: мешает [('Gecko T3-2', 95.06), ('M3 washer (pinion shaft bottom)', 172.06), ('REV-41-1300 Core Hex (turret yaw)', 172.56), ('M3x8 button head screw (pinion shaft bottom)', 173.56)]
+
+=== Hex shaft motor L (5 mm)  [-72.0 .. -41.0]  длина 31.0
+  75 мм: подходит, сдвиг влево 0.0Е0.0 мм (из 44.0)
+  90 мм: подходит, сдвиг влево 0.0Е0.0 мм (из 59.0)
+  135 мм, влево 0.0: мешает [('REV-41-1600 HD Hex 3:1 shooter R', 62.0)]
+  135 мм, влево 52.0: мешает [('REV-41-1600 HD Hex 3:1 shooter L', -124.0)]
+  135 мм, влево 104.0: мешает [('REV-41-1600 HD Hex 3:1 shooter L', -171.5)]
+
+=== Hex shaft motor R (5 mm)  [41.0 .. 72.0]  длина 31.0
+  75 мм: подходит, сдвиг влево 44.0Е44.0 мм (из 44.0)
+  90 мм: подходит, сдвиг влево 59.0Е59.0 мм (из 59.0)
+  135 мм, влево 0.0: мешает [('REV-41-1600 HD Hex 3:1 shooter R', 72.5)]
+  135 мм, влево 52.0: мешает [('REV-41-1600 HD Hex 3:1 shooter R', 72.5)]
+  135 мм, влево 104.0: мешает [('REV-41-1600 HD Hex 3:1 shooter L', -63.0)]
+
+=== Hex shaft flywheel (5 mm)  [-62.0 .. 62.0]  длина 124.0
+  135 мм: подходит, сдвиг влево 0.0Е11.0 мм (из 11.0)
+
+=== Hex shaft feeder (5 mm)  [-45.0 .. 62.0]  длина 107.0
+  135 мм: подходит, сдвиг влево 0.0Е28.0 мм (из 28.0)
+
+=== Hex shaft turret idler (5 mm)  [41.0 .. 69.0]  длина 28.0
+  75 мм: подходит, сдвиг влево 0.0Е20.0 мм (из 47.0)
+  90 мм: подходит, сдвиг влево 0.0Е20.0 мм (из 62.0)
+  135 мм: подходит, сдвиг влево 0.0Е20.0 мм (из 107.0)
+
+=== Hex stub hood pivot L (5 mm)  [-52.0 .. -34.5]  длина 17.5
+  75 мм, влево 0.0: мешает [('Adjustable hood (PETG)', -31.5)]
+  75 мм, влево 28.8: мешает [('REV-41-3334 servo (Hood)', -80.75), ('Servo horn (Hood)', -52.75), ('Adjustable hood (PETG)', -31.25)]
+  75 мм, влево 57.5: мешает [('REV-41-3334 servo (Hood)', -99.5), ('Servo horn (Hood)', -53.0)]
+  90 мм, влево 0.0: мешает [('Adjustable hood (PETG)', -31.5)]
+  90 мм, влево 36.2: мешает [('REV-41-3334 servo (Hood)', -88.25), ('Servo horn (Hood)', -52.75), ('Adjustable hood (PETG)', -31.25)]
+  90 мм, влево 72.5: мешает [('REV-41-3334 servo (Hood)', -99.5), ('Servo horn (Hood)', -53.0)]
+  135 мм, влево 0.0: мешает [('Adjustable hood (PETG)', -31.5), ('Gear 60T idler (feeder train)', 43.0)]
+  135 мм, влево 58.8: мешает [('REV-41-3334 servo (Hood)', -99.25), ('Servo horn (Hood)', -52.75), ('Adjustable hood (PETG)', -31.25)]
+  135 мм, влево 117.5: мешает [('REV-41-3334 servo (Hood)', -99.5), ('Servo horn (Hood)', -53.0)]
+
+=== Hex stub hood pivot R (5 mm)  [34.5 .. 45.0]  длина 10.5
+  75 мм, влево 0.0: мешает [('Gear 60T idler (feeder train)', 45.5)]
+  75 мм, влево 32.2: мешает [('Adjustable hood (PETG)', 13.75), ('Gear 60T idler (feeder train)', 45.25)]
+  75 мм, влево 64.5: мешает [('Adjustable hood (PETG)', -30.0)]
+  90 мм, влево 0.0: мешает [('Gear 60T idler (feeder train)', 45.5)]
+  90 мм, влево 39.8: мешает [('Adjustable hood (PETG)', -1.25), ('Gear 60T idler (feeder train)', 45.25)]
+  90 мм, влево 79.5: мешает [('Adjustable hood (PETG)', -31.5)]
+  135 мм, влево 0.0: мешает [('Gear 60T idler (feeder train)', 45.5)]
+  135 мм, влево 62.2: мешает [('Adjustable hood (PETG)', -16.25), ('Gear 60T idler (feeder train)', 45.25)]
+  135 мм, влево 124.5: мешает [('REV-41-3334 servo (Hood)', -90.0), ('Servo horn (Hood)', -53.0), ('Adjustable hood (PETG)', -31.5)]
