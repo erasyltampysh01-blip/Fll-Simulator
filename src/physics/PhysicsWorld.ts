@@ -30,6 +30,8 @@ interface Tracked {
 export class PhysicsWorld {
   readonly world: RAPIER.World;
   readonly ground: RAPIER.Collider;
+  /** Colour of each model collider (hex), so the colour sensor can see objects. */
+  readonly colliderColor = new Map<number, number>();
   private tracked: Tracked[] = [];
   private accumulator = 0;
   /** Smooth drawing between physics steps. Off: draw the exact physics state. */
@@ -118,6 +120,34 @@ export class PhysicsWorld {
       steps++;
     }
     // Too far behind: drop the backlog rather than trying to catch up forever.
+    if (steps === MAX_STEPS_PER_FRAME) this.accumulator = Math.min(this.accumulator, PHYSICS_DT);
+    this.interpolate(this.interpolation ? this.accumulator / PHYSICS_DT : 1);
+  }
+
+  /**
+   * advance(), but `afterStep` may return a promise (a robot program woke up): the
+   * next step waits for it, so a program reacts in the very next physics step.
+   */
+  async advanceAsync(
+    frameSeconds: number,
+    beforeStep: (dt: number) => void,
+    afterStep: (dt: number) => Promise<void> | void,
+  ) {
+    this.accumulator += frameSeconds;
+    let steps = 0;
+    while (this.accumulator >= PHYSICS_DT && steps < MAX_STEPS_PER_FRAME) {
+      for (const t of this.tracked) {
+        t.prevPos.copy(t.curPos);
+        t.prevRot.copy(t.curRot);
+      }
+      beforeStep(PHYSICS_DT);
+      this.world.step();
+      const wait = afterStep(PHYSICS_DT);
+      for (const t of this.tracked) this.read(t);
+      this.accumulator -= PHYSICS_DT;
+      steps++;
+      if (wait) await wait;
+    }
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = Math.min(this.accumulator, PHYSICS_DT);
     this.interpolate(this.interpolation ? this.accumulator / PHYSICS_DT : 1);
   }

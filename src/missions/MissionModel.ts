@@ -50,7 +50,8 @@ export class MissionModel {
 
       const group = new THREE.Group();
       for (const part of bd.parts) {
-        physics.world.createCollider(this.colliderFor(part, bd.type === "dynamic"), body);
+        const col = physics.world.createCollider(this.colliderFor(part, bd.type === "dynamic"), body);
+        physics.colliderColor.set(col.handle, part.color);
         group.add(this.meshFor(part));
       }
       this.object.add(group);

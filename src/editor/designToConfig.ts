@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { DEFAULT_ROBOT, type AttachmentDef, type RobotConfig } from "../robot/config";
+import { DEFAULT_ROBOT, type AttachmentDef, type RobotConfig, type SensorKind, type SensorMount } from "../robot/config";
 import { LDU, PartLibrary } from "../parts/PartLibrary";
 import type { StringKey } from "../i18n";
 import { partMatrix, type RobotDesign } from "./design";
@@ -276,6 +276,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
         matrix: toRobot.clone().multiply(p.m).toArray(),
       })),
       wheels: { left: parts.indexOf(wl.p), right: parts.indexOf(wr.p) },
+      sensors: sensorMounts(parts, toRobot),
     },
   };
   return { config: errors.length ? null : config, errors, warnings, stats };
@@ -289,4 +290,30 @@ function isAxisAligned(q: THREE.Quaternion) {
     if (a > 0.001 && a < 0.999) return false;
   }
   return true;
+}
+
+/**
+ * Where each sensor looks from, in LDraw units and axes of the part: the colour and
+ * distance sensors look out of their front face (+Z in LDraw, the cable leaves at
+ * the back); the force sensor's button sticks out at -Z.
+ */
+const SENSOR_FACES: Record<string, { kind: SensorKind; at: [number, number, number]; dir: [number, number, number] }> = {
+  "37308": { kind: "color", at: [0, 0, 10], dir: [0, 0, 1] },
+  "37316": { kind: "distance", at: [0, 0, 10], dir: [0, 0, 1] },
+  "37312": { kind: "force", at: [0, 0, -70], dir: [0, 0, -1] },
+};
+
+function sensorMounts(parts: Measured[], toRobot: THREE.Matrix4): SensorMount[] {
+  const out: SensorMount[] = [];
+  for (const p of parts) {
+    const face = SENSOR_FACES[p.part];
+    if (!face) continue;
+    const m = toRobot.clone().multiply(p.m);
+    // LDraw → our axes: y and z flip.
+    const at = new THREE.Vector3(face.at[0] * LDU, -face.at[1] * LDU, -face.at[2] * LDU).applyMatrix4(m);
+    const dir = new THREE.Vector3(face.dir[0], -face.dir[1], -face.dir[2]).transformDirection(m);
+    const r = (v: number) => Math.round(v * 1e5) / 1e5;
+    out.push({ kind: face.kind, pos: [r(at.x), r(at.y), r(at.z)], dir: [r(dir.x), r(dir.y), r(dir.z)] });
+  }
+  return out;
 }

@@ -12,6 +12,8 @@ export interface HudActions {
   onToggleCollisions(): void;
   collisionsOn(): boolean;
   onCamera(mode: CameraMode): void;
+  onToggleProgram(): void;
+  programOn(): boolean;
   cameraMode(): CameraMode;
 }
 
@@ -55,6 +57,7 @@ export class Hud {
           (m) => `<button class="tb icon" data-cam="${m}" data-tip="${t(`cam_${m}` as StringKey)}" aria-label="${t(`cam_${m}` as StringKey)}">${icon(camIcons[m])}</button>`,
         ).join("")}
       </div>
+      <button class="tb sim-only" data-act="program" data-tip="${t("pg_toggle")}">${icon("code")}<span class="label">${t("pg_title")}</span></button>
       <button class="tb sim-only" data-act="reset">${icon("reset")}<span class="label">${t("reset")}</span><kbd>R</kbd></button>
       <span class="vsep sim-only"></span>
       <div class="group" data-tip="${t("lang")}">
@@ -99,6 +102,7 @@ export class Hud {
     this.bar.querySelector('[data-act="reset"]')!.addEventListener("click", () => this.actions.onReset());
     this.bar.querySelector('[data-act="help"]')!.addEventListener("click", () => this.setHint(!this.hintShown));
     this.bar.querySelector('[data-act="collisions"]')!.addEventListener("click", () => this.actions.onToggleCollisions());
+    this.bar.querySelector('[data-act="program"]')!.addEventListener("click", () => this.actions.onToggleProgram());
     // Keep keyboard driving working after clicking a toolbar button.
     this.bar.querySelectorAll("button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
     this.setHint(this.hintShown);
@@ -130,6 +134,7 @@ export class Hud {
     this.v.statusText.textContent = slipping ? t("slipping") : t("ok");
 
     this.bar.querySelector('[data-act="collisions"]')?.classList.toggle("on", this.actions.collisionsOn());
+    this.bar.querySelector('[data-act="program"]')?.classList.toggle("on", this.actions.programOn());
     const cam = this.actions.cameraMode();
     if (cam !== this.lastCam) {
       this.lastCam = cam;

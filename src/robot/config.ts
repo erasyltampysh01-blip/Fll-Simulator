@@ -18,10 +18,21 @@ export interface AttachmentDef {
   rolling?: boolean;
 }
 
+export type SensorKind = "color" | "distance" | "force";
+
+/** Where a sensor looks from (robot frame, m) and which way (unit vector). */
+export interface SensorMount {
+  kind: SensorKind;
+  pos: Vec3;
+  dir: Vec3;
+}
+
 /** A robot built from real LEGO parts in the editor: drawn from those parts. */
 export interface CustomBody {
   /** Each part with its placement in the robot frame (column-major 4×4, meters). */
   parts: { part: string; color: number; matrix: number[] }[];
+  /** Sensors on the robot, in design order. */
+  sensors?: SensorMount[];
   /** Which of `parts` are the drive wheels (they spin). */
   wheels: { left: number; right: number };
 }

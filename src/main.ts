@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { buildField } from "./field/Field";
 import { MAT } from "./field/dimensions";
-import { PhysicsWorld } from "./physics/PhysicsWorld";
+import { PhysicsWorld, PHYSICS_DT } from "./physics/PhysicsWorld";
 import { MissionModel } from "./missions/MissionModel";
 import { DEMO_MODELS } from "./missions/demoModels";
 import { DEFAULT_ROBOT, type RobotConfig } from "./robot/config";
@@ -15,6 +15,9 @@ import { Editor } from "./editor/Editor";
 import { designToConfig } from "./editor/designToConfig";
 import { starterDesign } from "./editor/design";
 import { PartLibrary } from "./parts/PartLibrary";
+import { RobotSensors } from "./robot/Sensors";
+import { ProgramRunner } from "./program/ProgramRunner";
+import { ProgramPanel } from "./ui/ProgramPanel";
 import type { AppMode } from "./ui/Hud";
 
 async function start() {
@@ -83,6 +86,19 @@ async function start() {
   const models = DEMO_MODELS.map((def) => new MissionModel(physics, def));
   for (const m of models) scene.add(m.object);
 
+  /** A test drives the physics itself (runProgram): the render loop only draws. */
+  let headless = false;
+  const sensors = new RobotSensors(physics, () => robot);
+  const runner = new ProgramRunner(() => robot, sensors);
+  const program = new ProgramPanel(stage, runner, sensors, {
+    onRun: (code) => {
+      // A run always starts from the launch area with the models in place.
+      resetAll();
+      runner.start(code);
+    },
+    onStop: () => runner.stop(),
+  });
+
   if (import.meta.env.DEV) {
     Object.assign(window, {
       __sim: {
@@ -92,6 +108,37 @@ async function start() {
         editor,
         physics,
         models,
+        runner,
+        sensors,
+        program,
+        /** Run a program as fast as possible, without the render loop (tests). */
+        runProgram: async (code: string, maxSeconds = 30) => {
+          headless = true;
+          try {
+            resetAll();
+            runner.start(code);
+            while (runner.running && runner.time < maxSeconds) {
+              beforeStep(PHYSICS_DT);
+              physics.step();
+              robot.postPhysics(PHYSICS_DT);
+              const wait = runner.afterStep(PHYSICS_DT);
+              if (wait) await wait;
+            }
+            if (runner.running) runner.stop();
+            physics.snapAll();
+            const p = robot.drive.pose;
+            return {
+              state: runner.state,
+              time: +runner.time.toFixed(3),
+              log: runner.log.map((l) => l.text),
+              x: Math.round(p.x * 1000),
+              y: Math.round(-p.z * 1000),
+              yaw: +robot.drive.heading.toFixed(2),
+            };
+          } finally {
+            headless = false;
+          }
+        },
         runScenarios: async (filter?: string) => (await import("./missions/scenarios")).runScenarios(filter),
       },
     });
@@ -116,6 +163,7 @@ async function start() {
     mode = m;
     app.classList.toggle("editing", m === "editor");
     editor.setActive(m === "editor");
+    if (m === "editor") runner.stop();
     keyboard.enabled = m === "sim";
     rig.controls.enabled = m === "sim" && rig.mode !== "follow";
     hud.refresh();
@@ -129,6 +177,7 @@ async function start() {
   }
 
   const resetAll = () => {
+    runner.stop();
     robot.reset();
     for (const m of models) m.reset();
     physics.snapAll();
@@ -144,11 +193,15 @@ async function start() {
       onToggleCollisions: () => collisions.toggle(),
       collisionsOn: () => collisions.enabled,
       onMode: (m) => setMode(m),
+      onToggleProgram: () => program.setVisible(!program.visible),
+      programOn: () => program.visible,
       mode: () => mode,
     },
   );
   window.addEventListener("keydown", (e) => {
-    if ((e.target as HTMLElement).tagName === "INPUT" || mode !== "sim") return;
+    const tag = (e.target as HTMLElement).tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || mode !== "sim") return;
+    if (e.code === "Escape") runner.stop();
     if (e.code === "KeyR") resetAll();
     if (e.code === "KeyC") rig.cycle();
     if (e.code === "KeyP") collisions.toggle();
@@ -167,31 +220,49 @@ async function start() {
   document.querySelector("#loading")!.classList.add("hidden");
 
   // Fixed-step simulation, decoupled from frame rate; rendering interpolates between steps.
+  // While a program runs, stepping is async: the program reacts between steps.
   let last = performance.now();
+  let busy = false;
+  let owed = 0;
+  const beforeStep = (dt: number) => {
+    if (runner.running) runner.control(dt);
+    else keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
+    robot.prePhysics(dt);
+  };
   const loop = (now: number) => {
+    requestAnimationFrame(loop);
     const frame = Math.min((now - last) / 1000, 0.25);
     last = now;
     if (mode === "editor") {
       editor.frame();
       renderer.render(editor.scene, editor.camera);
-      requestAnimationFrame(loop);
       return;
     }
-    physics.advance(
-      frame,
-      (dt) => {
-        keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
-        robot.prePhysics(dt);
-      },
-      (dt) => robot.postPhysics(dt),
-    );
+    owed = Math.min(owed + frame, 0.25);
+    if (headless) owed = 0;
+    else if (!busy) {
+      const f = owed;
+      owed = 0;
+      if (runner.running) {
+        busy = true;
+        physics
+          .advanceAsync(f, beforeStep, (dt) => {
+            robot.postPhysics(dt);
+            return runner.afterStep(dt);
+          })
+          .catch((e) => console.error(e))
+          .finally(() => (busy = false));
+      } else {
+        physics.advance(f, beforeStep, (dt) => robot.postPhysics(dt));
+      }
+    }
     robot.syncWheels();
-    const f = new THREE.Vector3(1, 0, 0).applyQuaternion(robot.object.quaternion);
-    rig.update({ x: robot.object.position.x, z: robot.object.position.z, theta: Math.atan2(-f.z, f.x) });
+    const fw = new THREE.Vector3(1, 0, 0).applyQuaternion(robot.object.quaternion);
+    rig.update({ x: robot.object.position.x, z: robot.object.position.z, theta: Math.atan2(-fw.z, fw.x) });
     collisions.update();
     hud.update(robot);
+    program.frame();
     renderer.render(scene, rig.camera);
-    requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
 }

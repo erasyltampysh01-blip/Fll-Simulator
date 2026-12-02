@@ -246,3 +246,66 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .ed-toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (max-width: 1100px) { .ed-toast { top: 12px; } }
 @media (max-width: 1000px) { .ed-toolbar [data-view] { display: none; } }
+
+/* ---------- Program panel ---------- */
+#program {
+  position: absolute; right: 12px; top: 12px; bottom: 12px; width: 380px; display: flex; flex-direction: column;
+  background: var(--panel); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; z-index: 2;
+}
+#program.hidden, #app.editing #program { display: none; }
+#program.running { border-color: rgba(245, 179, 1, 0.45); }
+.prog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 8px; }
+.prog-head .ed-title { margin: 0; }
+.prog-ex {
+  height: 26px; max-width: 200px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: rgba(0, 0, 0, 0.25); color: var(--muted); font: 12px var(--sans); outline: none; cursor: pointer;
+}
+.prog-ex option { background: #1b1e23; color: var(--text); }
+.prog-code { position: relative; flex: 1; min-height: 140px; display: flex; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(0, 0, 0, 0.28); }
+.prog-gutter {
+  margin: 0; padding: 10px 8px 10px 0; width: 36px; flex: none; overflow: hidden; text-align: right;
+  font: 12px/1.55 var(--mono); color: var(--faint); user-select: none; border-right: 1px solid var(--line);
+}
+.prog-code textarea {
+  flex: 1; min-width: 0; margin: 0; padding: 10px; border: 0; resize: none; outline: none; background: transparent;
+  color: var(--text); font: 12px/1.55 var(--mono); tab-size: 2; white-space: pre; overflow: auto;
+  scrollbar-width: thin; scrollbar-color: #3a4049 transparent;
+}
+.prog-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; }
+.prog-run {
+  height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 0; border-radius: 7px;
+  background: var(--accent); color: #1a1500; font-weight: 600; cursor: pointer;
+}
+.prog-run svg.i { fill: currentColor; stroke: none; width: 14px; height: 14px; }
+.prog-run kbd { font: 10px var(--mono); opacity: 0.6; }
+.prog-run:hover { filter: brightness(1.08); }
+.prog-run.on { background: #3ecf8e; color: #04140c; }
+.prog-stop { height: 32px; width: 32px; padding: 0; }
+.prog-stop:disabled { opacity: 0.4; cursor: default; }
+.prog-stop svg.i { fill: currentColor; }
+.prog-status { margin-left: auto; font: 11.5px var(--mono); color: var(--muted); white-space: nowrap; }
+.prog-status.running { color: #8be0b9; }
+.prog-status.error { color: #ffb4ab; }
+.prog-status.done { color: var(--text); }
+.prog-sensors { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
+.prog-sensors div { display: flex; align-items: center; gap: 6px; }
+.prog-sensors code { font: 11px var(--mono); color: var(--faint); }
+.prog-sensors b { font: 500 12px var(--mono); color: var(--text); display: inline-flex; align-items: center; gap: 5px; }
+.prog-sensors .sw { width: 10px; height: 10px; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.25); display: inline-block; }
+.prog-sensors .none { font-size: 11.5px; color: var(--faint); }
+.prog-log {
+  height: 110px; flex: none; overflow-y: auto; padding: 6px 12px; border-top: 1px solid var(--line);
+  font: 11.5px/1.5 var(--mono); color: var(--text); scrollbar-width: thin; scrollbar-color: #3a4049 transparent;
+}
+.prog-log:empty::before { content: "print(…) →"; color: var(--faint); }
+.prog-log div { white-space: pre-wrap; word-break: break-word; }
+.prog-log span { color: var(--faint); margin-right: 8px; }
+.prog-log .err { color: #ffb4ab; }
+.prog-log .info { color: var(--muted); }
+.prog-ref { border-top: 1px solid var(--line); padding: 0 12px; flex: none; max-height: 40%; overflow-y: auto; }
+.prog-ref summary { padding: 8px 0; cursor: pointer; color: var(--muted); font-size: 12px; }
+.prog-ref summary:hover { color: var(--text); }
+.prog-ref-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; padding-bottom: 10px; font-size: 11.5px; color: var(--muted); }
+.prog-ref-list code { font: 11px var(--mono); color: #f3d27a; white-space: nowrap; }
+@media (max-width: 1100px) { #program { width: 320px; } }

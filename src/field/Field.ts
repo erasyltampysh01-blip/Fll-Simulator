@@ -3,6 +3,23 @@ import { MAT, TABLE_MARGIN, WALL } from "./dimensions";
 
 const MAT_IMAGE_CANDIDATES = ["/mat.png", "/mat.jpg", "/mat.webp"];
 
+/**
+ * The mat picture as pixels, for the colour sensor. Row 0 is the north edge
+ * (z = -width/2), column 0 the west edge (x = -length/2).
+ */
+export const matPixels: { data: Uint8ClampedArray | null; w: number; h: number } = { data: null, w: 0, h: 0 };
+
+function setMatPixels(source: CanvasImageSource, w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(source, 0, 0, w, h);
+  matPixels.data = g.getImageData(0, 0, w, h).data;
+  matPixels.w = w;
+  matPixels.h = h;
+}
+
 /** Builds the table, mat and border walls (visuals only; physics lives in PhysicsWorld). */
 export function buildField(scene: THREE.Scene): { mat: THREE.Mesh } {
   // Table top
@@ -60,6 +77,8 @@ async function tryLoadMatImage(material: THREE.MeshStandardMaterial) {
       const tex = await loader.loadAsync(url);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 8;
+      // 1 px per mm is plenty for the colour sensor.
+      setMatPixels(tex.image as CanvasImageSource, Math.round(MAT.length * 1000), Math.round(MAT.width * 1000));
       material.map?.dispose();
       material.map = tex;
       material.needsUpdate = true;
@@ -125,6 +144,7 @@ function placeholderMatTexture(): THREE.Texture {
   g.textAlign = "center";
   g.fillText("Временный коврик — положите картинку сезона в public/mat.png", w / 2, 0.15 * pxPerM);
 
+  setMatPixels(c, w, h);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
