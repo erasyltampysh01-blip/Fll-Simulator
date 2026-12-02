@@ -309,3 +309,56 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .prog-ref-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; padding-bottom: 10px; font-size: 11.5px; color: var(--muted); }
 .prog-ref-list code { font: 11px var(--mono); color: #f3d27a; white-space: nowrap; }
 @media (max-width: 1100px) { #program { width: 320px; } }
+
+/* ---------- Hub: program slots, ports, resizing ---------- */
+.prog-resize { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 3; }
+.prog-resize:hover, .prog-resize:active { background: rgba(245, 179, 1, 0.35); }
+.prog-head { gap: 10px; }
+.prog-slots { display: flex; gap: 3px; margin-right: auto; }
+.prog-slot {
+  position: relative; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.03); color: var(--muted); font: 600 11.5px var(--mono); cursor: pointer; padding: 0;
+}
+.prog-slot:hover { color: var(--text); background: var(--hover); }
+.prog-slot.on { border-color: var(--accent); color: var(--accent); background: rgba(245, 179, 1, 0.1); }
+.prog-slot.full::after { content: ""; position: absolute; right: 2px; top: 2px; width: 4px; height: 4px; border-radius: 50%; background: #3ecf8e; }
+.prog-ports { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 12px 10px; }
+.prog-port {
+  display: grid; grid-template-columns: 18px 1fr; grid-template-rows: auto auto; column-gap: 6px; align-items: center;
+  padding: 5px 7px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025);
+  cursor: pointer; min-width: 0; user-select: none;
+}
+.prog-port:hover { border-color: var(--line-strong); background: var(--hover); }
+.prog-port b {
+  grid-row: span 2; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 5px;
+  font: 700 11px var(--mono); background: rgba(255, 255, 255, 0.08); color: var(--muted);
+}
+.prog-port.motor b { background: #f5b301; color: #1a1500; }
+.prog-port.color b, .prog-port.distance b, .prog-port.force b { background: #3a7bd5; color: #fff; }
+.prog-port .n { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prog-port.none .n { color: var(--faint); }
+.prog-port .v { font: 500 12px var(--mono); color: var(--text); display: flex; align-items: center; gap: 4px; min-height: 16px; white-space: nowrap; }
+.prog-port .sw { width: 9px; height: 9px; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.25); display: inline-block; }
+
+/* Editor: hub ports */
+.ed-portpick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.ed-port {
+  height: 28px; border-radius: 6px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.04);
+  color: var(--text); font: 600 12px var(--mono); cursor: pointer; padding: 0;
+}
+.ed-port:hover { background: var(--hover); }
+.ed-port.busy { color: var(--faint); border-style: dashed; }
+.ed-port.on { background: var(--accent); border-color: var(--accent); color: #1a1500; }
+.ed-port.none.on { background: #5b626c; border-color: #5b626c; color: var(--text); }
+.ed-porthint { margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+.ed-hubports { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.ed-hubport {
+  display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025); color: var(--faint); font-size: 11px; cursor: pointer; text-align: left;
+}
+.ed-hubport b { font: 700 11px var(--mono); color: var(--muted); }
+.ed-hubport span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-hubport.used { color: var(--text); }
+.ed-hubport.used b { color: var(--accent); }
+.ed-hubport.used:hover { background: var(--hover); }
+.ed-hubport:disabled { cursor: default; }

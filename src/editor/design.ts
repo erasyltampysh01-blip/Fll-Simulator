@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { LDU } from "../parts/PartLibrary";
+import { LDU, PartLibrary } from "../parts/PartLibrary";
 
 /**
  * A robot built in the editor: plain data, saved as JSON.
@@ -17,6 +17,31 @@ export interface PlacedPart {
   pos: [number, number, number];
   /** Quaternion x, y, z, w (editor frame). */
   rot: [number, number, number, number];
+  /** Hub port the cable goes to (motors and sensors). null = deliberately unplugged. */
+  port?: Port | null;
+}
+
+export type Port = "A" | "B" | "C" | "D" | "E" | "F";
+export const PORTS: Port[] = ["A", "B", "C", "D", "E", "F"];
+
+/** Motors and sensors plug into the hub. */
+export function isDevice(part: string) {
+  if (!PartLibrary.has(part)) return false;
+  const role = PartLibrary.part(part).role;
+  return role === "motor" || role === "sensor";
+}
+
+/** First hub port nobody uses yet. */
+export function freePort(d: RobotDesign, skipUid?: number): Port | null {
+  const used = new Set(d.parts.filter((p) => p.uid !== skipUid && p.port).map((p) => p.port));
+  return PORTS.find((x) => !used.has(x)) ?? null;
+}
+
+/** Plug devices that were never connected (older designs) into free ports. */
+export function autoPorts(d: RobotDesign) {
+  for (const p of d.parts) {
+    if (p.port === undefined && isDevice(p.part)) p.port = freePort(d, p.uid);
+  }
 }
 
 export interface RobotDesign {
@@ -77,10 +102,13 @@ export function parseDesign(text: string): RobotDesign | null {
         color: Number(p.color) || 0,
         pos: [Number(p.pos[0]) || 0, Number(p.pos[1]) || 0, Number(p.pos[2]) || 0],
         rot: [Number(p.rot[0]) || 0, Number(p.rot[1]) || 0, Number(p.rot[2]) || 0, Number(p.rot[3] ?? 1)],
+        ...(p.port === null ? { port: null } : PORTS.includes(p.port) ? { port: p.port } : {}),
       });
     }
     parts.forEach((p, i) => (p.uid = i + 1));
-    return { version: 1, name: typeof d.name === "string" ? d.name : "Robot", parts };
+    const design: RobotDesign = { version: 1, name: typeof d.name === "string" ? d.name : "Robot", parts };
+    if (PartLibrary.catalog) autoPorts(design);
+    return design;
   } catch {
     return null;
   }
@@ -126,7 +154,8 @@ export function starterDesign(): RobotDesign {
   const parts: Omit<PlacedPart, "uid">[] = [];
   for (const s of [1, -1]) {
     parts.push(
-      { part: "54675", color: 15, pos: [0, 70, 40 * s], rot: s > 0 ? motorR : motorL },
+      // Like most FLL robots: left drive motor in A, right in B.
+      { part: "54675", color: 15, pos: [0, 70, 40 * s], rot: s > 0 ? motorR : motorL, port: s > 0 ? "B" : "A" },
       { part: "3705", color: 0, pos: [0, 70, 110 * s], rot: alongZ },
       { part: "39367p01", color: 71, pos: [0, 70, 130 * s], rot: s > 0 ? I : Q("y", 180) },
       // Frame pins in the motor's top holes.

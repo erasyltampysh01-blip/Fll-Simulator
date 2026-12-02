@@ -1,4 +1,5 @@
-import type { Robot } from "../robot/Robot";
+import type { HubMotor, Robot } from "../robot/Robot";
+import { PORTS, type Port } from "../editor/design";
 import type { RobotSensors } from "../robot/Sensors";
 import { SensorMissing } from "../robot/Sensors";
 
@@ -25,10 +26,14 @@ interface Waiter {
   reject: (e: unknown) => void;
 }
 
-/** A drive controller, run before every physics step until finished. */
+/** A motor controller, run before every physics step until finished. */
 interface Motion {
-  /** Sets the wheel speeds; returns true when the move is done. */
+  /** Ports it drives (a new command on any of them replaces it). */
+  ports: string[];
+  /** Sets the motor speeds; returns true when the move is done. */
   control: (dt: number) => boolean;
+  /** Called once when it ends by itself (stop and hold the motors). */
+  end: () => void;
   waiter?: Waiter;
 }
 
@@ -42,7 +47,10 @@ const DEG = Math.PI / 180;
 /** Wall-clock time a program may run without awaiting anything, ms. */
 const LOOP_LIMIT_MS = 600;
 /** Calls that take time: the program gets `await` added in front of them if missing. */
-const BLOCKING = /(?<!await\s*)(?<![\w$.])((?:drive\.(?:straight|turn|curve))|wait|waitUntil)\s*\(/g;
+const BLOCKING =
+  /(?<!await\s*)(?<![\w$.])((?:drive\.(?:straight|turn|curve))|(?:motor\.(?:runForDegrees|runForTime|runToPosition))|wait|waitUntil)\s*\(/g;
+/** Acceleration of an arm motor's moves, deg/s². */
+const ARM_ACCEL = 8000;
 
 export class ProgramRunner {
   state: RunState = "idle";
@@ -52,7 +60,8 @@ export class ProgramRunner {
   onChange: () => void = () => {};
 
   private waiters: Waiter[] = [];
-  private motion: Motion | null = null;
+  private motions = new Map<string, Motion>();
+  private posOffset: Record<string, number> = {};
   private woke = false;
   private sliceStart = 0;
   private runId = 0;
@@ -90,7 +99,12 @@ export class ProgramRunner {
     this.encOffset = { left: d.left.angle, right: d.right.angle };
     this.yawOffset = d.heading;
     this.distOffset = 0;
+    this.posOffset = {};
     this.sliceStart = performance.now();
+    if (!this.robot().hasHub) {
+      this.fail(new Error("nohub"), id, code);
+      return;
+    }
 
     let fn: (...args: unknown[]) => Promise<void>;
     const api = this.api(id);
@@ -132,11 +146,12 @@ export class ProgramRunner {
 
   /** Before a physics step: the active drive move sets the wheel speeds. */
   control(dt: number) {
-    if (!this.running || !this.motion) return;
-    const m = this.motion;
-    if (m.control(dt)) {
-      this.motion = null;
-      this.setWheels(0, 0);
+    if (!this.running) return;
+    this.sliceStart = performance.now();
+    for (const [key, m] of [...this.motions]) {
+      if (!m.control(dt)) continue;
+      this.motions.delete(key);
+      m.end();
       if (m.waiter) this.finish(m.waiter);
     }
   }
@@ -148,6 +163,8 @@ export class ProgramRunner {
   afterStep(dt: number): Promise<void> | undefined {
     if (!this.running) return;
     this.time += dt;
+    // Conditions checked here are the runner's work, not a stuck program loop.
+    this.sliceStart = performance.now();
     for (const w of [...this.waiters]) {
       let done = false;
       try {
@@ -182,8 +199,10 @@ export class ProgramRunner {
   }
 
   private halt() {
-    this.motion = null;
+    this.motions.clear();
     this.setWheels(0, 0);
+    const r = this.robot();
+    for (const port of PORTS) r.hubMotor(port)?.hold();
   }
 
   private fail(e: unknown, id: number, code = "") {
@@ -224,13 +243,34 @@ export class ProgramRunner {
     if (performance.now() - this.sliceStart > LOOP_LIMIT_MS) throw new LoopError();
   }
 
-  /** Replace the current drive move; a replaced move counts as finished. */
-  private startMotion(id: number, control: Motion["control"], blocking: boolean): Promise<void> | void {
+  /** Ports of the drive motors. */
+  private drivePorts(): string[] {
+    const ports = this.robot().ports;
+    return PORTS.filter((p) => { const d = ports[p]; return d?.type === "motor" && "drive" in d; });
+  }
+
+  /** Cancel moves on these ports; a replaced move counts as finished. */
+  private release(ports: string[]) {
+    for (const [key, m] of [...this.motions]) {
+      if (!m.ports.some((p) => ports.includes(p))) continue;
+      this.motions.delete(key);
+      if (m.waiter) this.finish(m.waiter);
+    }
+  }
+
+  /** Start a move on `ports` (key: "drive" or a port). */
+  private startMotion(
+    id: number,
+    key: string,
+    ports: string[],
+    control: Motion["control"],
+    end: Motion["end"],
+    blocking: boolean,
+  ): Promise<void> | void {
     this.check(id);
-    const old = this.motion;
-    if (old?.waiter) this.finish(old.waiter);
-    const m: Motion = { control };
-    this.motion = m;
+    this.release(ports);
+    const m: Motion = { ports, control, end };
+    this.motions.set(key, m);
     if (!blocking) return;
     return new Promise((resolve, reject) => {
       m.waiter = { done: () => false, resolve, reject };
@@ -270,6 +310,8 @@ export class ProgramRunner {
         const gyro = self.settings.useGyro;
         return self.startMotion(
           id,
+          "drive",
+          self.drivePorts(),
           () => {
             const e = enc();
             const progress = (e.left - e0.left + (e.right - e0.right)) / 2;
@@ -282,6 +324,7 @@ export class ProgramRunner {
             self.setWheels(s + corr / 2, s - corr / 2);
             return false;
           },
+          () => self.setWheels(0, 0),
           true,
         );
       },
@@ -296,6 +339,8 @@ export class ProgramRunner {
         const gyro = self.settings.useGyro;
         return self.startMotion(
           id,
+          "drive",
+          self.drivePorts(),
           () => {
             const e = enc();
             const turned = gyro ? yaw() - y0 : (e.left - e0.left - (e.right - e0.right)) / 2 / ratio;
@@ -305,6 +350,7 @@ export class ProgramRunner {
             self.setWheels(s, -s);
             return false;
           },
+          () => self.setWheels(0, 0),
           true,
         );
       },
@@ -325,6 +371,8 @@ export class ProgramRunner {
         const vmax = Math.min(maxDeg(), self.mmToDeg(Math.abs(speed ?? self.settings.speed)));
         return self.startMotion(
           id,
+          "drive",
+          self.drivePorts(),
           () => {
             const e = enc();
             const doneL = e.left - e0.left;
@@ -337,6 +385,7 @@ export class ProgramRunner {
             self.setWheels((s * lTot) / big, (s * rTot) / big);
             return false;
           },
+          () => self.setWheels(0, 0),
           true,
         );
       },
@@ -346,19 +395,20 @@ export class ProgramRunner {
         const w = Number(turnRate) * wheelRatio();
         self.startMotion(
           id,
+          "drive",
+          self.drivePorts(),
           () => {
             self.setWheels(v + w, v - w);
             return false;
           },
+          () => self.setWheels(0, 0),
           false,
         );
       },
       /** Stop the wheels. */
       stop() {
         check();
-        const old = self.motion;
-        self.motion = null;
-        if (old?.waiter) self.finish(old.waiter);
+        self.release(self.drivePorts());
         self.setWheels(0, 0);
       },
       /** mm driven since the start (or reset). */
@@ -375,7 +425,7 @@ export class ProgramRunner {
       },
     };
 
-    const motor = (side: "left" | "right") => ({
+    const sideMotor = (side: "left" | "right") => ({
       /** Encoder, degrees. */
       angle() {
         check();
@@ -411,7 +461,7 @@ export class ProgramRunner {
     };
 
     const sensors = this.sensors;
-    const colorSensor = (i: number) => ({
+    const colorByIndex = (i: number) => ({
       /** 0…100 */
       reflection() {
         check();
@@ -427,31 +477,146 @@ export class ProgramRunner {
         return sensors.color(i).rgb;
       },
     });
-    const distanceSensor = (i: number) => ({
+    const distanceByIndex = (i: number) => ({
       /** mm, or -1 when nothing is within 2 m. */
       distance() {
         check();
         return sensors.distance(i);
       },
     });
-    const forceSensor = (i: number) => ({
+    const forceByIndex = (i: number) => ({
       pressed() {
         check();
         return sensors.pressed(i);
       },
     });
 
+    // ---- Hub ports ----
+    const portName = (p: unknown): Port => {
+      const s = String(p).toUpperCase() as Port;
+      if (!PORTS.includes(s)) throw new PortError(String(p), "bad");
+      return s;
+    };
+    const hubMotor = (p: unknown): { port: Port; m: HubMotor } => {
+      check();
+      const port = portName(p);
+      const m = robot().hubMotor(port);
+      if (!m) throw new PortError(port, "motor");
+      return { port, m };
+    };
+    const pos = (port: Port, m: HubMotor) => m.angle() - (self.posOffset[port] ?? 0);
+    /** Move a motor to `target` (its position, deg) at up to `speed` deg/s, then hold. */
+    const moveTo = (port: Port, m: HubMotor, target: number, speed: number) => {
+      const vmax = Math.min(m.maxSpeed, Math.abs(Number(speed) || 0));
+      const accel = m.isDrive ? robot().cfg.motorAccel * 0.85 : ARM_ACCEL;
+      let stalled = 0;
+      return self.startMotion(
+        id,
+        port,
+        [port],
+        (dt) => {
+          const rem = target - pos(port, m);
+          if (Math.abs(rem) < 1 || vmax === 0) return true;
+          const v = Math.sign(rem) * Math.min(vmax, Math.sqrt(2 * accel * Math.abs(rem)) + 10);
+          m.run(v);
+          // Blocked (an arm against a stop): give up after a while, like a real motor.
+          stalled = Math.abs(m.speed()) < 15 && Math.abs(v) > 60 ? stalled + dt : 0;
+          return stalled > 0.8;
+        },
+        () => m.hold(),
+        true,
+      );
+    };
+    const motor = {
+      /** Run at `speed` deg/s until another command. */
+      run(port: unknown, speed: number) {
+        const { port: p, m } = hubMotor(port);
+        const v = Number(speed);
+        self.startMotion(id, p, [p], () => (m.run(v), false), () => m.hold(), false);
+      },
+      /** Stop and hold. */
+      stop(port: unknown) {
+        const { port: p, m } = hubMotor(port);
+        self.release([p]);
+        m.hold();
+      },
+      /** Turn `degrees` (negative = backwards) at `speed` deg/s. */
+      runForDegrees(port: unknown, degrees: number, speed = 500) {
+        const { port: p, m } = hubMotor(port);
+        const dir = Math.sign(Number(speed) || 1);
+        return moveTo(p, m, pos(p, m) + dir * Number(degrees), speed);
+      },
+      /** Go to `position` degrees (as counted since the start or resetPosition). */
+      runToPosition(port: unknown, position: number, speed = 500) {
+        const { port: p, m } = hubMotor(port);
+        return moveTo(p, m, Number(position), speed);
+      },
+      /** Run for `ms` milliseconds at `speed` deg/s, then hold. */
+      runForTime(port: unknown, ms: number, speed = 500) {
+        const { port: p, m } = hubMotor(port);
+        const end = self.time + Math.max(0, Number(ms)) / 1000;
+        const v = Number(speed);
+        return self.startMotion(id, p, [p], () => (m.run(v), self.time >= end - 1e-9), () => m.hold(), true);
+      },
+      /** Encoder, degrees. */
+      position(port: unknown) {
+        const { port: p, m } = hubMotor(port);
+        return Math.round(pos(p, m));
+      },
+      resetPosition(port: unknown, value = 0) {
+        const { port: p, m } = hubMotor(port);
+        self.posOffset[p] = m.angle() - Number(value);
+      },
+      /** Measured speed, deg/s. */
+      speed(port: unknown) {
+        return Math.round(hubMotor(port).m.speed());
+      },
+    };
+    const sensorAt = (p: unknown, kind: "color" | "distance" | "force") => {
+      check();
+      const port = portName(p);
+      const m = sensors.atPort(port);
+      if (!m || m.kind !== kind) throw new PortError(port, kind);
+      return m;
+    };
+    const colorSensor = (p: unknown) => {
+      const port = portName(p);
+      return {
+        reflection: () => sensors.color(sensorAt(port, "color")).reflection,
+        color: () => sensors.color(sensorAt(port, "color")).color,
+        rgb: () => sensors.color(sensorAt(port, "color")).rgb,
+      };
+    };
+    const distanceSensor = (p: unknown) => {
+      const port = portName(p);
+      return { distance: () => sensors.distance(sensorAt(port, "distance")) };
+    };
+    const forceSensor = (p: unknown) => {
+      const port = portName(p);
+      return { pressed: () => sensors.pressed(sensorAt(port, "force")) };
+    };
+
     return {
+      A: "A",
+      B: "B",
+      C: "C",
+      D: "D",
+      E: "E",
+      F: "F",
+      motor,
+      colorSensor,
+      distanceSensor,
+      forceSensor,
       drive,
-      motorL: motor("left"),
-      motorR: motor("right"),
+      motorL: sideMotor("left"),
+      motorR: sideMotor("right"),
       hub,
-      color: colorSensor(0),
-      color2: colorSensor(1),
-      distance: distanceSensor(0),
-      distance2: distanceSensor(1),
-      force: forceSensor(0),
-      force2: forceSensor(1),
+      color: colorByIndex(0),
+      color2: colorByIndex(1),
+      distance: distanceByIndex(0),
+      distance2: distanceByIndex(1),
+      force: forceByIndex(0),
+      force2: forceByIndex(1),
       /** Pause, ms. */
       wait(ms: number) {
         const end = self.time + Math.max(0, Number(ms)) / 1000;
@@ -477,6 +642,16 @@ export class ProgramRunner {
 }
 
 export class LoopError extends Error {}
+
+/** Nothing (or the wrong thing) on that hub port. */
+export class PortError extends Error {
+  constructor(
+    readonly port: string,
+    readonly want: string,
+  ) {
+    super(`port ${port}: no ${want}`);
+  }
+}
 
 /**
  * Small source fixes so beginners' programs work: `await` is added in front of
@@ -521,6 +696,8 @@ const HEADER_LINES = 4;
 
 function describeError(e: unknown, lines: number): string {
   if (e instanceof LoopError) return "loop";
+  if (e instanceof PortError) return `port:${e.port}:${e.want}`;
+  if (e instanceof Error && e.message === "nohub") return "nohub";
   if (e instanceof SensorMissing) return `sensor:${e.kind}:${e.index + 1}`;
   if (e instanceof Error) {
     const at = /<anonymous>:(\d+):(\d+)/.exec(e.stack ?? "");

@@ -4,7 +4,9 @@ import type { PhysicsWorld } from "../physics/PhysicsWorld";
 import { withMaterial } from "../physics/materials";
 import { colliderForShape, eulerQuat, geometryForShape, GROUPS, halfExtentX, prismPoints } from "../physics/shapes";
 import type { ShapeDef, Vec3 } from "../missions/types";
-import type { RobotConfig } from "./config";
+import type { PortDevice, RobotConfig } from "./config";
+import { Arm } from "./Arm";
+import type { Port } from "../editor/design";
 import { DriveSim, type DriveTarget, type Pose } from "./DriveSim";
 import { PartLibrary } from "../parts/PartLibrary";
 
@@ -44,6 +46,24 @@ interface SolidPart {
   attachment?: boolean;
 }
 
+/** A motor as the hub sees it, through its port. Degrees and deg/s, the motor's own sign. */
+export interface HubMotor {
+  readonly maxSpeed: number;
+  readonly isDrive: boolean;
+  angle(): number;
+  speed(): number;
+  /** Run at this speed until told otherwise. */
+  run(degPerSec: number): void;
+  /** Stop (an arm motor holds its position). */
+  hold(): void;
+}
+
+/** The plain test robot: drive motors in A (left) and B (right). */
+const DEFAULT_PORTS: Partial<Record<Port, PortDevice>> = {
+  A: { type: "motor", motor: "large", drive: "left", sign: -1 },
+  B: { type: "motor", motor: "large", drive: "right", sign: 1 },
+};
+
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(1, 0, 0);
 
@@ -74,6 +94,8 @@ export class Robot {
   private target: DriveTarget = { left: 0, right: 0, v: 0, omega: 0 };
   /** Smoothed wheel slip, m/s. */
   private slip = 0;
+  /** Motor-driven arms (editor robots). */
+  readonly arms: Arm[] = [];
 
   constructor(private readonly physics: PhysicsWorld, readonly cfg: RobotConfig, public startPose: Pose) {
     const R = physics.R;
@@ -157,6 +179,7 @@ export class Robot {
       contact("caster", cfg.caster.x, 0, cr, new R.Ball(cr), new THREE.Quaternion(), weight * casterShare),
     ];
 
+    for (const def of cfg.custom?.arms ?? []) this.arms.push(new Arm(physics, def, this.body, cfg.custom!));
     this.spinWheels = cfg.custom ? this.buildCustomModel() : this.buildModel();
     physics.track(this.body, this.object);
     this.reset();
@@ -171,6 +194,7 @@ export class Robot {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     for (const c of this.contacts) Object.assign(c, { compression: 0, load: 0, grounded: false, slip: 0 });
     this.slip = 0;
+    for (const a of this.arms) a.reset(this.body);
     this.physics.snapAll();
     this.syncWheels();
   }
@@ -199,6 +223,7 @@ export class Robot {
     // Rapier can leave a body created in the slot of a just-removed one (robot
     // rebuilt from the editor) disabled after its first step: switch it back on.
     if (!this.body.isEnabled()) this.body.setEnabled(true);
+    for (const a of this.arms) a.prePhysics(dt);
     this.target = this.drive.step(dt);
     const R = this.physics.R;
     const world = this.physics.world;
@@ -336,6 +361,51 @@ export class Robot {
     const f = FWD.clone().applyQuaternion(this.quat());
     const theta = Math.atan2(-f.z, f.x);
     this.drive.commit({ x: p.x, z: p.z, theta }, this.body.angvel().y, dt);
+    for (const a of this.arms) a.postPhysics(dt, this.body);
+  }
+
+  /** Put the robot (and its arms, which are drawn on their own) into the scene. */
+  addTo(scene: THREE.Object3D) {
+    scene.add(this.object);
+    for (const a of this.arms) scene.add(a.object);
+  }
+
+  /** What is plugged into each hub port. */
+  get ports(): Partial<Record<Port, PortDevice>> {
+    return this.cfg.custom ? (this.cfg.custom.ports ?? {}) : DEFAULT_PORTS;
+  }
+
+  /** The robot has a hub to run programs on. */
+  get hasHub() {
+    return this.cfg.custom ? !!this.cfg.custom.hub : true;
+  }
+
+  /** The motor on `port`, or null. */
+  hubMotor(port: Port): HubMotor | null {
+    const dev = this.ports[port];
+    if (!dev || dev.type !== "motor") return null;
+    if ("drive" in dev) {
+      const m = dev.drive === "left" ? this.drive.left : this.drive.right;
+      const s = dev.sign;
+      return {
+        maxSpeed: this.cfg.maxMotorSpeed,
+        isDrive: true,
+        angle: () => s * m.angle,
+        speed: () => s * m.speed,
+        run: (v) => m.setSpeed(s * v),
+        hold: () => m.setSpeed(0),
+      };
+    }
+    const arm = this.arms[dev.arm];
+    if (!arm) return null;
+    return {
+      maxSpeed: arm.maxSpeed,
+      isDrive: false,
+      angle: () => arm.angle,
+      speed: () => arm.speed,
+      run: (v) => arm.run(v),
+      hold: () => arm.hold(),
+    };
   }
 
   /** Body position/rotation are drawn by PhysicsWorld (interpolated); only the wheel spin is ours. */
@@ -345,6 +415,7 @@ export class Robot {
 
   /** Take the robot out of the world (before building a new one). */
   dispose() {
+    for (const a of this.arms) a.dispose();
     this.physics.untrack(this.body);
     this.physics.world.removeRigidBody(this.body);
     this.object.removeFromParent();
@@ -421,8 +492,9 @@ export class Robot {
       m.decompose(obj.position, obj.quaternion, obj.scale);
       pivot.add(obj);
     }
+    const onArm = new Set((custom.arms ?? []).flatMap((a) => a.parts));
     custom.parts.forEach((def, i) => {
-      if (i === custom.wheels.left || i === custom.wheels.right) return;
+      if (i === custom.wheels.left || i === custom.wheels.right || onArm.has(i)) return;
       const obj = PartLibrary.instantiate(def.part, def.color);
       m.fromArray(def.matrix).decompose(obj.position, obj.quaternion, obj.scale);
       this.object.add(obj);

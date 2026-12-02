@@ -1,4 +1,5 @@
 import type { ShapeDef, Vec3 } from "../missions/types";
+import type { Port } from "../editor/design";
 
 /**
  * A rigid part bolted to the robot: bumper, arm, scoop, extra weight.
@@ -25,7 +26,40 @@ export interface SensorMount {
   kind: SensorKind;
   pos: Vec3;
   dir: Vec3;
+  /** Hub port, null when unplugged (then it reads nothing). */
+  port: Port | null;
 }
+
+export type MotorSize = "large" | "medium" | "small";
+
+/** Speed and strength of the SPIKE motors (no-load deg/s, stall torque N·m). */
+export const MOTOR_SPECS: Record<MotorSize, { maxSpeed: number; torque: number }> = {
+  large: { maxSpeed: 1050, torque: 0.25 },
+  medium: { maxSpeed: 1110, torque: 0.15 },
+  small: { maxSpeed: 1000, torque: 0.06 },
+};
+
+/**
+ * A motor that turns part of the robot (arm, lift, gear): its output and the parts
+ * it carries become their own body on a motor-driven hinge.
+ */
+export interface ArmDef {
+  port: Port | null;
+  motor: MotorSize;
+  /** A point on the output axis and the axis itself (positive = the motor's positive turn), robot frame. */
+  anchor: Vec3;
+  axis: Vec3;
+  /** Solid pieces of the arm, robot frame, each with its share of the arm's mass. */
+  colliders: AttachmentDef[];
+  /** Indices into CustomBody.parts drawn on the arm. */
+  parts: number[];
+}
+
+/** What is plugged into each hub port. */
+export type PortDevice =
+  | { type: "motor"; motor: MotorSize; drive: "left" | "right"; sign: 1 | -1 }
+  | { type: "motor"; motor: MotorSize; arm: number }
+  | { type: "sensor"; kind: SensorKind; sensor: number };
 
 /** A robot built from real LEGO parts in the editor: drawn from those parts. */
 export interface CustomBody {
@@ -33,6 +67,12 @@ export interface CustomBody {
   parts: { part: string; color: number; matrix: number[] }[];
   /** Sensors on the robot, in design order. */
   sensors?: SensorMount[];
+  /** Motor-driven arms. */
+  arms?: ArmDef[];
+  /** Devices by hub port. */
+  ports?: Partial<Record<Port, PortDevice>>;
+  /** The robot has a hub (programs need one). */
+  hub?: boolean;
   /** Which of `parts` are the drive wheels (they spin). */
   wheels: { left: number; right: number };
 }

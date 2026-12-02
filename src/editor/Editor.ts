@@ -7,7 +7,11 @@ import type { RobotConfig } from "../robot/config";
 import { icon } from "../ui/icons";
 import {
   cloneDesign,
+  freePort,
+  isDevice,
   loadDesign,
+  PORTS,
+  type Port,
   nextUid,
   parseDesign,
   partMatrix,
@@ -63,6 +67,9 @@ export class Editor {
   private readonly controls: OrbitControls;
   private readonly gizmo: TransformControls;
   private readonly root = new THREE.Group();
+  /** Port letters floating over motors and sensors. */
+  private readonly portLabels = new THREE.Group();
+  private labelCache = new Map<string, THREE.SpriteMaterial>();
   private readonly floor: THREE.Mesh;
   private readonly selBox = new THREE.Box3Helper(new THREE.Box3(), 0xf5b301);
   private readonly issueBoxes = new THREE.Group();
@@ -475,10 +482,73 @@ export class Editor {
     }
     this.pickables = [];
     for (const obj of this.objects.values()) obj.traverse((o) => o instanceof THREE.Mesh && this.pickables.push(o));
+    this.updatePortLabels();
     this.attachGizmo();
     this.updateSelBox();
     this.updateIssueBoxes();
     if (this.hovered !== null) this.setHover(this.findPart(this.hovered) ? this.hovered : null);
+  }
+
+  /** A letter over every motor and sensor: which hub port its cable goes to. */
+  private updatePortLabels() {
+    if (!this.portLabels.parent) this.scene.add(this.portLabels);
+    this.portLabels.clear();
+    for (const p of this.design.parts) {
+      if (!isDevice(p.part) || !PartLibrary.isLoaded(p.part)) continue;
+      if (this.placing?.moveUid === p.uid) continue;
+      const box = PartLibrary.localBox(p.part).applyMatrix4(partMatrix(p));
+      const sprite = new THREE.Sprite(this.labelMaterial(p.port ?? "–"));
+      sprite.position.set((box.min.x + box.max.x) / 2, box.max.y + 0.009, (box.min.z + box.max.z) / 2);
+      sprite.scale.setScalar(0.014);
+      sprite.renderOrder = 10;
+      this.portLabels.add(sprite);
+    }
+  }
+
+  private labelMaterial(text: string) {
+    let m = this.labelCache.get(text);
+    if (!m) {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d")!;
+      const off = text === "–";
+      g.fillStyle = off ? "#5b626c" : "#f5b301";
+      g.beginPath();
+      g.arc(32, 32, 28, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = off ? "#e7e9ec" : "#1a1500";
+      g.font = "bold 38px Segoe UI, system-ui, sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText(text, 32, 34);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      m = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
+      this.labelCache.set(text, m);
+    }
+    return m;
+  }
+
+  /** Plug a device into `port` (null = unplug). A device already there swaps places. */
+  private setPort(uid: number, port: Port | null) {
+    this.change((d) => {
+      const me = d.parts.find((p) => p.uid === uid);
+      if (!me) return;
+      const other = port ? d.parts.find((p) => p.uid !== uid && p.port === port) : undefined;
+      if (other) other.port = me.port ?? null;
+      me.port = port;
+    });
+    this.updateInspector();
+  }
+
+  /** The hub's six ports and what is plugged into each. */
+  private hubPortsHtml() {
+    const rows = PORTS.map((port) => {
+      const p = this.design.parts.find((x) => x.port === port && isDevice(x.part));
+      const name = p ? this.name(PartLibrary.part(p.part)) : t("ed_portFree");
+      return `<button class="ed-hubport${p ? " used" : ""}" ${p ? `data-uid="${p.uid}"` : "disabled"}><b>${port}</b><span>${name}</span></button>`;
+    });
+    return `<div class="ed-hubports">${rows.join("")}</div>`;
   }
 
   private select(uid: number | null) {
@@ -722,6 +792,8 @@ export class Editor {
     }
     const uid = nextUid(this.design);
     const part: PlacedPart = { uid, part: pl.part, color: pl.color, pos, rot: r };
+    // A new motor or sensor gets its cable plugged into the next free port.
+    if (isDevice(pl.part)) part.port = freePort(this.design);
     this.change((d) => d.parts.push(part));
     if (!keepPlacing) {
       this.stopPlacing();
@@ -1155,6 +1227,19 @@ export class Editor {
         <div class="ed-title">${t("ed_selected")}</div>
         <div class="ed-pname">${this.name(info)}<small>${info.id}</small></div>
         <div class="ed-snap ${held && links ? "on" : "off"}">${links ? tf("ed_links", { n: links }) : t("ed_noLinks")}</div>
+        ${
+          isDevice(sel.part)
+            ? `<div class="ed-label">${t("ed_port")}</div>
+        <div class="ed-portpick">
+          ${PORTS.map((port) => {
+            const busy = this.design.parts.find((x) => x.uid !== sel.uid && x.port === port);
+            return `<button class="ed-port${sel.port === port ? " on" : ""}${busy ? " busy" : ""}" data-port="${port}" title="${busy ? escapeAttr(this.name(PartLibrary.part(busy.part))) : ""}">${port}</button>`;
+          }).join("")}
+          <button class="ed-port none${!sel.port ? " on" : ""}" data-port="" title="${t("ed_unplug")}">✕</button>
+        </div>
+        <div class="ed-porthint">${sel.port ? tf("ed_portOn", { port: sel.port }) : t("ed_portOff")}</div>`
+            : ""
+        }
         <div class="ed-label">${t("ed_color")}</div>
         ${this.colourSwatches(sel.color)}
         <div class="ed-label">${t("ed_position")}</div>
@@ -1189,6 +1274,8 @@ export class Editor {
           <div><span>${t("ed_track")}</span><b>${mm(s.axleTrack)} мм</b></div>
           <div class="wide"><span>${t("ed_size")}</span><b>${mm(s.size[0])} × ${mm(s.size[2])} × ${mm(s.size[1])}</b></div>
         </div>
+        <div class="ed-label">${t("ed_hub")}</div>
+        ${this.hubPortsHtml()}
         <ul class="ed-issues">
           ${rep.errors.map((i) => issue(i, "err")).join("")}
           ${rep.warnings.map((i) => issue(i, "warn")).join("")}
@@ -1223,6 +1310,11 @@ export class Editor {
       this.stopPlacing();
       this.updateInspector();
     });
+    ins.querySelectorAll<HTMLElement>("[data-port]").forEach((b) =>
+      b.addEventListener("click", () => {
+        if (this.selected !== null) this.setPort(this.selected, (b.dataset.port || null) as Port | null);
+      }),
+    );
     ins.querySelector('[data-do="copy"]')?.addEventListener("click", () => this.duplicateSelected());
     ins.querySelector('[data-do="delete"]')?.addEventListener("click", () => this.deleteSelected());
     ins.querySelector('[data-do="test"]')?.addEventListener("click", () => {

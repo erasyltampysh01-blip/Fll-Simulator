@@ -1,9 +1,18 @@
 import * as THREE from "three";
-import { DEFAULT_ROBOT, type AttachmentDef, type RobotConfig, type SensorKind, type SensorMount } from "../robot/config";
+import {
+  DEFAULT_ROBOT,
+  type ArmDef,
+  type AttachmentDef,
+  type MotorSize,
+  type PortDevice,
+  type RobotConfig,
+  type SensorKind,
+  type SensorMount,
+} from "../robot/config";
 import { LDU, PartLibrary } from "../parts/PartLibrary";
 import type { StringKey } from "../i18n";
-import { partMatrix, type RobotDesign } from "./design";
-import { analyzeConnections } from "./connections";
+import { partMatrix, PORTS, type Port, type RobotDesign } from "./design";
+import { analyzeConnections, localConns } from "./connections";
 
 export interface DesignIssue {
   key: StringKey;
@@ -45,6 +54,7 @@ interface Measured {
   center: THREE.Vector3;
   aabb: THREE.Box3;
   mass: number;
+  port: Port | null;
 }
 
 /**
@@ -81,13 +91,24 @@ export function designToConfig(design: RobotDesign): DesignReport {
       center: local.getCenter(new THREE.Vector3()).applyMatrix4(m),
       aabb,
       mass,
+      port: p.port ?? null,
     });
   }
   const totalMass = parts.reduce((s, p) => s + p.mass, 0);
   const allSize = parts.length ? all.getSize(new THREE.Vector3()) : new THREE.Vector3();
   const stats: DesignReport["stats"] = { mass: totalMass, parts: parts.length, size: [allSize.x, allSize.y, allSize.z], loose: conn.loose.length };
 
-  if (!parts.some((p) => p.role === "hub")) warnings.push({ key: "w_noHub" });
+  const hasHub = parts.some((p) => p.role === "hub");
+  if (!hasHub) errors.push({ key: "e_noHub" });
+
+  // ---- Cables: every motor and sensor goes to its own hub port ----
+  const devices = parts.filter((p) => p.role === "motor" || p.role === "sensor");
+  const unplugged = devices.filter((p) => !p.port).map((p) => p.uid);
+  if (unplugged.length) warnings.push({ key: "w_unplugged", args: { n: unplugged.length }, uids: unplugged });
+  for (const port of PORTS) {
+    const on = devices.filter((p) => p.port === port);
+    if (on.length > 1) errors.push({ key: "e_portTwice", args: { port }, uids: on.map((p) => p.uid) });
+  }
   if (conn.loose.length) errors.push({ key: "e_loose", args: { n: conn.loose.length }, uids: conn.loose });
   if (conn.jammed.length) errors.push({ key: "e_jammed", uids: conn.jammed });
 
@@ -152,13 +173,36 @@ export function designToConfig(design: RobotDesign): DesignReport {
   stats.wheelDiameter = 2 * r;
   stats.axleTrack = track;
   const drive = new Set([wl.p.uid, wr.p.uid]);
+  const motorL = parts.find((p) => p.uid === conn.driven.get(wl.p.uid))!;
+  const motorR = parts.find((p) => p.uid === conn.driven.get(wr.p.uid))!;
+  const idleDrive = [motorL, motorR].filter((m) => !m.port).map((m) => m.uid);
+  if (idleDrive.length) errors.push({ key: "e_drivePort", uids: idleDrive });
+
+  // ---- Arms: other motors turn whatever hangs on their output ----
+  const armOf = new Map<number, number>();
+  const armMotors: { motor: Measured; parts: Measured[] }[] = [];
+  for (const m of parts) {
+    if (m.role !== "motor" || m === motorL || m === motorR) continue;
+    const carried = (conn.rotorParts.get(m.uid) ?? [])
+      .map((uid) => parts.find((p) => p.uid === uid))
+      .filter((p): p is Measured => !!p && !drive.has(p.uid) && !armOf.has(p.uid) && p !== motorL && p !== motorR);
+    if (!carried.length) continue;
+    for (const p of carried) armOf.set(p.uid, armMotors.length);
+    armMotors.push({ motor: m, parts: carried });
+  }
   const extraWheels = wheels.filter((w) => !drive.has(w.p.uid));
   if (extraWheels.length) warnings.push({ key: "w_extraWheels", uids: extraWheels.map((w) => w.p.uid) });
 
   // ---- Mass and center of mass ----
+  // The arms are bodies of their own; the chassis carries the rest.
   const com = new THREE.Vector3();
-  for (const p of parts) com.addScaledVector(p.center, p.mass);
-  com.divideScalar(totalMass).sub(origin);
+  let bodyMass = 0;
+  for (const p of parts) {
+    if (armOf.has(p.uid)) continue;
+    com.addScaledVector(p.center, p.mass);
+    bodyMass += p.mass;
+  }
+  com.divideScalar(bodyMass).sub(origin);
   if (Math.abs(com.z) > 0.012) warnings.push({ key: "w_comSide", args: { mm: Math.round(com.z * 1000) } });
 
   // ---- Caster ----
@@ -200,7 +244,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
   const DEG = 180 / Math.PI;
   const floorParts: number[] = [];
   for (const p of parts) {
-    if (drive.has(p.uid) || p.cat === "pins") continue;
+    if (drive.has(p.uid) || p.cat === "pins" || armOf.has(p.uid)) continue;
     const rolling = p.role === "caster" || p.role === "wheel";
     const size = p.local.getSize(new THREE.Vector3());
     if (p.role === "wheel") {
@@ -253,6 +297,41 @@ export function designToConfig(design: RobotDesign): DesignReport {
   const H = Math.max(0.03, all.max.y - origin.y);
   const toRobot = new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z);
 
+  // ---- Arms and ports ----
+  const arms: ArmDef[] = armMotors.map(({ motor, parts: carried }) => {
+    const out = motorOutput(motor, origin);
+    const armMass = carried.reduce((s, p) => s + p.mass, 0);
+    const solid = carried.filter((p) => p.cat !== "pins");
+    const vol = (p: Measured) => {
+      const s = p.local.getSize(new THREE.Vector3());
+      return s.x * s.y * s.z;
+    };
+    const volSum = solid.reduce((s, p) => s + vol(p), 0) || 1;
+    return {
+      port: motor.port,
+      motor: motorSize(motor.part),
+      anchor: out.at,
+      axis: out.axis,
+      colliders: solid.map((p) => ({ ...partCollider(p, origin), mass: (armMass * vol(p)) / volSum })),
+      parts: carried.map((p) => parts.indexOf(p)),
+    };
+  });
+  const ports: Partial<Record<Port, PortDevice>> = {};
+  for (const [side, m] of [["left", motorL], ["right", motorR]] as const) {
+    if (!m.port) continue;
+    // A motor turns clockwise (seen from its output) for positive speeds; the left
+    // motor faces the other way, so on it "forward" is negative, as on a real robot.
+    const sign = motorOutput(m, origin).axis[2] < 0 ? 1 : -1;
+    ports[m.port] = { type: "motor", motor: motorSize(m.part), drive: side, sign };
+  }
+  armMotors.forEach(({ motor }, i) => {
+    if (motor.port) ports[motor.port] = { type: "motor", motor: motorSize(motor.part), arm: i };
+  });
+  const sensorParts = parts.filter((p) => SENSOR_FACES[p.part]);
+  sensorParts.forEach((p, i) => {
+    if (p.port) ports[p.port] = { type: "sensor", kind: SENSOR_FACES[p.part].kind, sensor: i };
+  });
+
   const config: RobotConfig = {
     ...DEFAULT_ROBOT,
     wheelDiameter: 2 * r,
@@ -263,7 +342,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
     bodyHeight: Math.max(0.01, body.max.y - Math.max(0, body.min.y)),
     bodyFrontOffset: all.max.x - origin.x,
     clearance: Math.max(FLOOR_GAP, body.min.y),
-    mass: totalMass,
+    mass: bodyMass,
     centerOfMass: { x: com.x, y: Math.max(0.01, com.y) },
     caster,
     casterDrag,
@@ -277,6 +356,9 @@ export function designToConfig(design: RobotDesign): DesignReport {
       })),
       wheels: { left: parts.indexOf(wl.p), right: parts.indexOf(wr.p) },
       sensors: sensorMounts(parts, toRobot),
+      arms,
+      ports,
+      hub: hasHub,
     },
   };
   return { config: errors.length ? null : config, errors, warnings, stats };
@@ -313,7 +395,52 @@ function sensorMounts(parts: Measured[], toRobot: THREE.Matrix4): SensorMount[] 
     const at = new THREE.Vector3(face.at[0] * LDU, -face.at[1] * LDU, -face.at[2] * LDU).applyMatrix4(m);
     const dir = new THREE.Vector3(face.dir[0], -face.dir[1], -face.dir[2]).transformDirection(m);
     const r = (v: number) => Math.round(v * 1e5) / 1e5;
-    out.push({ kind: face.kind, pos: [r(at.x), r(at.y), r(at.z)], dir: [r(dir.x), r(dir.y), r(dir.z)] });
+    out.push({ kind: face.kind, pos: [r(at.x), r(at.y), r(at.z)], dir: [r(dir.x), r(dir.y), r(dir.z)], port: p.port });
   }
   return out;
+}
+
+function motorSize(part: string): MotorSize {
+  return part === "54696p01" ? "medium" : part === "68488" ? "small" : "large";
+}
+
+/**
+ * A motor's output axle, robot frame: a point on it and the axis of its positive
+ * turn. SPIKE motors turn clockwise for positive speeds when you look at the
+ * output, i.e. about the axis pointing *into* the motor.
+ */
+function motorOutput(m: Measured, origin: THREE.Vector3): { at: [number, number, number]; axis: [number, number, number] } {
+  const c = localConns(m.part).find((x) => x.rotor && x.kind === "a") ?? localConns(m.part).find((x) => x.rotor);
+  if (!c) return { at: m.center.clone().sub(origin).toArray() as [number, number, number], axis: [0, 0, 1] };
+  const a = c.a.clone().multiplyScalar(LDU).applyMatrix4(m.m);
+  const b = c.b.clone().multiplyScalar(LDU).applyMatrix4(m.m);
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  const dir = b.clone().sub(a).normalize();
+  // Outward: from the motor body toward its output.
+  const out = mid.clone().sub(m.center).dot(dir) >= 0 ? dir : dir.clone().negate();
+  const axis = out.negate();
+  const r = (v: number) => Math.round(v * 1e5) / 1e5;
+  const at = mid.sub(origin);
+  return { at: [r(at.x), r(at.y), r(at.z)], axis: [r(axis.x), r(axis.y), r(axis.z)] };
+}
+
+/** One box per part, robot frame (an arm part: no trimming at the floor). */
+function partCollider(p: Measured, origin: THREE.Vector3): AttachmentDef {
+  const DEG = 180 / Math.PI;
+  if (isAxisAligned(p.q)) {
+    const box = p.aabb.clone().translate(origin.clone().negate());
+    const s = box.getSize(new THREE.Vector3());
+    const c = box.getCenter(new THREE.Vector3());
+    return { id: `p${p.uid}`, shape: { kind: "box", size: [s.x, s.y, s.z] }, offset: [c.x, c.y, c.z], mass: 0, color: 0 };
+  }
+  const size = p.local.getSize(new THREE.Vector3());
+  const e = new THREE.Euler().setFromQuaternion(p.q, "XYZ");
+  return {
+    id: `p${p.uid}`,
+    shape: { kind: "box", size: [size.x, size.y, size.z] },
+    offset: p.center.clone().sub(origin).toArray() as [number, number, number],
+    rotation: [e.x * DEG, e.y * DEG, e.z * DEG],
+    mass: 0,
+    color: 0,
+  };
 }

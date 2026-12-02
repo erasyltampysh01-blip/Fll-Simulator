@@ -6,7 +6,7 @@ import { MissionModel } from "./missions/MissionModel";
 import { DEMO_MODELS } from "./missions/demoModels";
 import { DEFAULT_ROBOT, type RobotConfig } from "./robot/config";
 import { Robot } from "./robot/Robot";
-import { KeyboardDriver } from "./robot/KeyboardDriver";
+import { ArmKeys, KeyboardDriver } from "./robot/KeyboardDriver";
 import { CameraRig } from "./ui/CameraRig";
 import { Hud } from "./ui/Hud";
 import { CollisionView } from "./ui/CollisionView";
@@ -81,7 +81,7 @@ async function start() {
   /** Editor design the field robot was last built from. */
   let fieldDesign = editor.designKey();
   robot = new Robot(physics, (await legoConfig()) ?? DEFAULT_ROBOT, startPose);
-  scene.add(robot.object);
+  robot.addTo(scene);
 
   const models = DEMO_MODELS.map((def) => new MissionModel(physics, def));
   for (const m of models) scene.add(m.object);
@@ -90,7 +90,7 @@ async function start() {
   let headless = false;
   const sensors = new RobotSensors(physics, () => robot);
   const runner = new ProgramRunner(() => robot, sensors);
-  const program = new ProgramPanel(stage, runner, sensors, {
+  const program = new ProgramPanel(stage, runner, sensors, () => robot, {
     onRun: (code) => {
       // A run always starts from the launch area with the models in place.
       resetAll();
@@ -109,6 +109,8 @@ async function start() {
         physics,
         models,
         runner,
+        setRobot: (cfg: RobotConfig) => setRobot(cfg),
+        designToConfig,
         sensors,
         program,
         /** Run a program as fast as possible, without the render loop (tests). */
@@ -117,6 +119,8 @@ async function start() {
           try {
             resetAll();
             runner.start(code);
+            // Let the program run up to its first await (or fail right away).
+            await new Promise((r) => setTimeout(r));
             while (runner.running && runner.time < maxSeconds) {
               beforeStep(PHYSICS_DT);
               physics.step();
@@ -147,6 +151,7 @@ async function start() {
   const collisions = new CollisionView(scene, physics);
   const rig = new CameraRig(canvas);
   const keyboard = new KeyboardDriver();
+  const armKeys = new ArmKeys();
 
   function setRobot(cfg: RobotConfig) {
     // Build the new robot before removing the old one, so Rapier doesn't hand the
@@ -154,7 +159,7 @@ async function start() {
     const old = robot;
     robot = new Robot(physics, cfg, startPose);
     old.dispose();
-    scene.add(robot.object);
+    robot.addTo(scene);
     resetAll();
   }
 
@@ -164,7 +169,7 @@ async function start() {
     app.classList.toggle("editing", m === "editor");
     editor.setActive(m === "editor");
     if (m === "editor") runner.stop();
-    keyboard.enabled = m === "sim";
+    keyboard.enabled = armKeys.enabled = m === "sim";
     rig.controls.enabled = m === "sim" && rig.mode !== "follow";
     hud.refresh();
     if (m === "sim") last = performance.now();
@@ -226,7 +231,10 @@ async function start() {
   let owed = 0;
   const beforeStep = (dt: number) => {
     if (runner.running) runner.control(dt);
-    else keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
+    else {
+      keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
+      armKeys.apply(robot.arms);
+    }
     robot.prePhysics(dt);
   };
   const loop = (now: number) => {

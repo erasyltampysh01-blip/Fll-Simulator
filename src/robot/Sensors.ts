@@ -34,16 +34,21 @@ export class RobotSensors {
     private readonly robot: () => Robot,
   ) {}
 
-  /** Sensors of one kind on the current robot, in design order. */
+  /** Plugged-in sensors of one kind on the current robot, in design order. */
   mounts(kind: SensorKind): SensorMount[] {
-    return (this.robot().cfg.custom?.sensors ?? []).filter((s) => s.kind === kind);
+    return (this.robot().cfg.custom?.sensors ?? []).filter((s) => s.kind === kind && s.port);
+  }
+
+  /** The sensor on a hub port (any kind), or null. */
+  atPort(port: string): SensorMount | null {
+    return (this.robot().cfg.custom?.sensors ?? []).find((s) => s.port === port) ?? null;
   }
 
   count(kind: SensorKind) {
     return this.mounts(kind).length;
   }
 
-  color(index = 0): ColorReading {
+  color(index: number | SensorMount = 0): ColorReading {
     const m = this.mount("color", index);
     const { origin, dir } = this.place(m);
     const hit = this.ray(origin, dir, COLOR_CLEAR + COLOR_FADE);
@@ -68,14 +73,14 @@ export class RobotSensors {
   }
 
   /** mm to the nearest thing in front of the distance sensor, or -1 if nothing within 2 m. */
-  distance(index = 0): number {
+  distance(index: number | SensorMount = 0): number {
     const { origin, dir } = this.place(this.mount("distance", index));
     const hit = this.ray(origin, dir, DISTANCE_MAX);
     return hit ? Math.round(hit.toi * 1000) : -1;
   }
 
   /** True while something presses the force sensor's button. */
-  pressed(index = 0): boolean {
+  pressed(index: number | SensorMount = 0): boolean {
     const { origin, dir } = this.place(this.mount("force", index));
     const R = this.physics.R;
     const p = origin.addScaledVector(dir, 0.002);
@@ -87,11 +92,13 @@ export class RobotSensors {
       undefined,
       undefined,
       this.robot().body,
+      this.notArm(),
     );
     return !!hit;
   }
 
-  private mount(kind: SensorKind, index: number): SensorMount {
+  private mount(kind: SensorKind, index: number | SensorMount): SensorMount {
+    if (typeof index !== "number") return index;
     const m = this.mounts(kind)[index];
     if (!m) throw new SensorMissing(kind, index);
     return m;
@@ -108,6 +115,13 @@ export class RobotSensors {
     return { origin, dir };
   }
 
+  /** Sensors don't see the robot's own arms. */
+  private notArm() {
+    const arms = this.robot().arms.map((a) => a.body.handle);
+    if (!arms.length) return undefined;
+    return (col: { parent(): { handle: number } | null }) => !arms.includes(col.parent()?.handle ?? -1);
+  }
+
   private ray(origin: THREE.Vector3, dir: THREE.Vector3, max: number) {
     const R = this.physics.R;
     const hit = this.physics.world.castRay(
@@ -118,6 +132,7 @@ export class RobotSensors {
       undefined,
       undefined,
       this.robot().body,
+      this.notArm(),
     );
     if (!hit) return null;
     const ground = hit.collider.handle === this.physics.ground.handle;

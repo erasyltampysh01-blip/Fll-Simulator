@@ -121,6 +121,11 @@ export interface ConnReport {
   driven: Map<number, number>;
   /** Motors whose output is locked to the robot so it cannot turn. */
   jammed: number[];
+  /**
+   * Motor uid → the parts its output turns (an arm, a gear, a wheel and its axle):
+   * everything joined to the output without going through the robot's main body.
+   */
+  rotorParts: Map<number, number[]>;
 }
 
 const nodeOf = (c: WConn) => (c.rotor ? -c.uid : c.uid);
@@ -286,7 +291,23 @@ export function analyzeConnections(parts: PlacedPart[]): ConnReport {
       if (PartLibrary.part(p.part).role === "wheel" && find(p.uid) === rotor && !driven.has(p.uid)) driven.set(p.uid, h.a);
     }
   }
-  return { joints, links, attached, loose, driven, jammed };
+  // ---- What each motor's output carries ----
+  const rotorParts = new Map<number, number[]>();
+  for (const h of motorHinges) {
+    if (!attached.has(h.a) || jammed.includes(h.a)) continue;
+    const seen = new Set<number>([h.b]);
+    const queue = [h.b];
+    while (queue.length) {
+      const n = queue.pop()!;
+      for (const k of adj.get(n) ?? []) {
+        if (seen.has(k) || k === h.a || (root !== undefined && find(k) === root)) continue;
+        seen.add(k);
+        queue.push(k);
+      }
+    }
+    rotorParts.set(h.a, [...seen].filter((n) => n > 0 && n !== h.a));
+  }
+  return { joints, links, attached, loose, driven, jammed, rotorParts };
 }
 
 /** Parts a part at `pose` would be joined to (a pin or axle of one inside a hole of the other). */

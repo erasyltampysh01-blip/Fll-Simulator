@@ -79,6 +79,7 @@ export class Hud {
       <span><kbd>W</kbd><kbd>S</kbd> ${t("h_drive")}</span>
       <span><kbd>A</kbd><kbd>D</kbd> ${t("h_turn")}</span>
       <span><kbd>Shift</kbd> ${t("h_slow")}</span>
+      <span><kbd>Q</kbd><kbd>E</kbd> ${t("h_arm")}</span>
       <span><kbd>R</kbd> ${t("reset").toLowerCase()}</span>
       <span><kbd>C</kbd> ${t("h_cam")}</span>
       <span><kbd>P</kbd> ${t("h_collisions")}</span>
