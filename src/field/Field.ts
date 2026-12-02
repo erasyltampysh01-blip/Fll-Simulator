@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { MAT, TABLE_MARGIN, WALL } from "./dimensions";
+import type { SeasonDef, Zone } from "../missions/season";
+import { getLang } from "../i18n";
 
 const MAT_IMAGE_CANDIDATES = ["/mat.png", "/mat.jpg", "/mat.webp"];
 
@@ -21,7 +23,7 @@ function setMatPixels(source: CanvasImageSource, w: number, h: number) {
 }
 
 /** Builds the table, mat and border walls (visuals only; physics lives in PhysicsWorld). */
-export function buildField(scene: THREE.Scene): { mat: THREE.Mesh } {
+export function buildField(scene: THREE.Scene, season: SeasonDef): { mat: THREE.Mesh } {
   // Table top
   const table = new THREE.Mesh(
     new THREE.BoxGeometry(MAT.length + TABLE_MARGIN * 2, 0.04, MAT.width + TABLE_MARGIN * 2),
@@ -32,7 +34,7 @@ export function buildField(scene: THREE.Scene): { mat: THREE.Mesh } {
   scene.add(table);
 
   // Mat
-  const matMaterial = new THREE.MeshStandardMaterial({ roughness: 0.95, map: placeholderMatTexture() });
+  const matMaterial = new THREE.MeshStandardMaterial({ roughness: 0.95, map: seasonMatTexture(season) });
   const mat = new THREE.Mesh(new THREE.PlaneGeometry(MAT.length, MAT.width), matMaterial);
   mat.rotation.x = -Math.PI / 2;
   mat.position.y = 0; // exactly the physics floor
@@ -89,8 +91,11 @@ async function tryLoadMatImage(material: THREE.MeshStandardMaterial) {
   }
 }
 
-/** Neutral stand-in mat until the real season mat image is dropped into public/. */
-function placeholderMatTexture(): THREE.Texture {
+/**
+ * The season mat, drawn from the season data (zones, homes, lines, mission
+ * numbers) until the real season picture is dropped into public/.
+ */
+function seasonMatTexture(season: SeasonDef): THREE.Texture {
   const pxPerM = 800;
   const w = Math.round(MAT.length * pxPerM);
   const h = Math.round(MAT.width * pxPerM);
@@ -98,12 +103,15 @@ function placeholderMatTexture(): THREE.Texture {
   c.width = w;
   c.height = h;
   const g = c.getContext("2d")!;
+  const X = (x: number) => (x + MAT.length / 2) * pxPerM;
+  const Y = (z: number) => (z + MAT.width / 2) * pxPerM;
+  const lang = getLang();
 
   g.fillStyle = "#f3f1ea";
   g.fillRect(0, 0, w, h);
 
   // 10 cm grid
-  g.strokeStyle = "rgba(0,0,0,0.08)";
+  g.strokeStyle = "rgba(0,0,0,0.07)";
   g.lineWidth = 2;
   for (let x = 0; x <= w; x += pxPerM * 0.1) {
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke();
@@ -112,37 +120,63 @@ function placeholderMatTexture(): THREE.Texture {
     g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
   }
 
-  // Launch areas in both bottom corners
-  const homeW = 0.4 * pxPerM;
-  const homeH = 0.6 * pxPerM;
-  g.fillStyle = "rgba(59,111,245,0.18)";
-  g.fillRect(0, h - homeH, homeW, homeH);
-  g.fillStyle = "rgba(245,80,59,0.18)";
-  g.fillRect(w - homeW, h - homeH, homeW, homeH);
-  g.strokeStyle = "#222";
-  g.lineWidth = 6;
-  g.strokeRect(3, h - homeH, homeW, homeH - 3);
-  g.strokeRect(w - homeW - 3, h - homeH, homeW, homeH - 3);
-
-  // A black line loop for line-following tests later
+  // Lines for line following
   g.strokeStyle = "#111";
-  g.lineWidth = 0.02 * pxPerM;
-  g.beginPath();
-  g.roundRect(0.6 * pxPerM, 0.25 * pxPerM, w - 1.2 * pxPerM, h - 0.55 * pxPerM, 0.15 * pxPerM);
-  g.stroke();
+  g.lineJoin = "round";
+  for (const line of season.lines ?? []) {
+    g.lineWidth = (line.width ?? 0.02) * pxPerM;
+    g.beginPath();
+    const pts = line.points;
+    if (line.round && line.closed && pts.length === 4) {
+      const [a, , b2] = [pts[0], pts[1], pts[2]];
+      g.roundRect(X(a[0]), Y(a[1]), X(b2[0]) - X(a[0]), Y(b2[1]) - Y(a[1]), line.round * pxPerM);
+    } else {
+      pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Y(z)) : g.moveTo(X(x), Y(z))));
+      if (line.closed) g.closePath();
+    }
+    g.stroke();
+  }
 
-  // Colored squares for the color sensor
-  const sq = 0.08 * pxPerM;
-  const colors = ["#d62828", "#2a9d3f", "#1d4ed8", "#f2c200"];
-  colors.forEach((col, i) => {
-    g.fillStyle = col;
-    g.fillRect(w / 2 - 2 * sq - 30 + i * (sq + 20), h / 2 - sq / 2, sq, sq);
-  });
+  // Zones: tinted with a solid border and a name
+  const zone = (z: Zone, alpha: string) => {
+    const x0 = X(z.x - z.w / 2);
+    const y0 = Y(z.z - z.d / 2);
+    g.fillStyle = z.color + alpha;
+    g.fillRect(x0, y0, z.w * pxPerM, z.d * pxPerM);
+    g.strokeStyle = z.color;
+    g.lineWidth = 6;
+    g.strokeRect(x0 + 3, y0 + 3, z.w * pxPerM - 6, z.d * pxPerM - 6);
+    g.fillStyle = z.color;
+    g.font = `600 ${0.028 * pxPerM}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "top";
+    g.fillText(lang === "kk" ? z.kk : z.ru, X(z.x), y0 + 0.012 * pxPerM);
+  };
+  zone(season.homes.left, "2e");
+  zone(season.homes.right, "2e");
+  for (const z of season.zones) zone(z, "55");
 
-  g.fillStyle = "rgba(0,0,0,0.35)";
-  g.font = `${0.035 * pxPerM}px system-ui, sans-serif`;
+  // Mission numbers
+  for (const m of season.missions) {
+    if (!m.label) continue;
+    const [x, z] = m.label;
+    const r = 0.024 * pxPerM;
+    g.fillStyle = "#222";
+    g.beginPath();
+    g.arc(X(x), Y(z), r, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#fff";
+    g.font = `700 ${0.02 * pxPerM}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(m.id, X(x), Y(z) + 1);
+  }
+
+  g.fillStyle = "rgba(0,0,0,0.3)";
+  g.font = `${0.03 * pxPerM}px system-ui, sans-serif`;
   g.textAlign = "center";
-  g.fillText("Временный коврик — положите картинку сезона в public/mat.png", w / 2, 0.15 * pxPerM);
+  g.textBaseline = "alphabetic";
+  g.fillText(lang === "kk" ? season.kk : season.ru, w / 2, 0.06 * pxPerM);
 
   setMatPixels(c, w, h);
   const tex = new THREE.CanvasTexture(c);

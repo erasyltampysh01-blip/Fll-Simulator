@@ -1,0 +1,180 @@
+import * as THREE from "three";
+import type { MissionModel } from "./MissionModel";
+import type { Check, MissionDef, ScoreItem, SeasonDef, Zone } from "./season";
+import type { Robot } from "../robot/Robot";
+
+export interface ItemResult {
+  item: ScoreItem;
+  /** The condition holds. */
+  met: boolean;
+  /** Points it adds (0 when a better item of its group counts instead). */
+  points: number;
+}
+
+export interface MissionResult {
+  mission: MissionDef;
+  items: ItemResult[];
+  points: number;
+  max: number;
+}
+
+export interface ScoreSheet {
+  missions: MissionResult[];
+  precision: { tokens: number; points: number; max: number };
+  total: number;
+  max: number;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+/** A thing counts as inside a zone line with this much tolerance, m. */
+const EDGE = 0.003;
+
+/** Scores the field as it is right now. */
+export class Scorer {
+  private zones = new Map<string, Zone>();
+  private byId = new Map<string, MissionModel>();
+  private starts = new Map<string, THREE.Vector3>();
+
+  constructor(
+    readonly season: SeasonDef,
+    models: MissionModel[],
+  ) {
+    for (const z of [...season.zones, season.homes.left, season.homes.right]) this.zones.set(z.id, z);
+    for (const m of models) this.byId.set(m.def.id, m);
+    // Where every body starts (the models are built in their start pose).
+    for (const m of models) for (const b of m.bodiesWithPictures()) this.starts.set(`${m.def.id}/${b.id}`, vec(b.body.translation()));
+  }
+
+  zone(id: string): Zone {
+    const z = this.zones.get(id);
+    if (!z) throw new Error(`no zone ${id}`);
+    return z;
+  }
+
+  score(robot: Robot, tokens: number): ScoreSheet {
+    const missions = this.season.missions.map((mission) => {
+      const items = mission.items.map((item) => ({ item, met: this.safeCheck(item.check, robot), points: 0 }));
+      // Groups: only the best true item counts.
+      const best = new Map<string, ItemResult>();
+      for (const r of items) {
+        if (!r.met) continue;
+        if (!r.item.group) {
+          r.points = r.item.points;
+          continue;
+        }
+        const b = best.get(r.item.group);
+        if (!b || r.item.points > b.item.points) best.set(r.item.group, r);
+      }
+      for (const r of best.values()) r.points = r.item.points;
+      const max = maxPoints(mission.items);
+      return { mission, items, points: items.reduce((s, r) => s + r.points, 0), max };
+    });
+    const pp = this.season.precisionPoints;
+    const precision = { tokens, points: pp[Math.max(0, Math.min(pp.length - 1, tokens))] ?? 0, max: Math.max(...pp) };
+    const total = missions.reduce((s, m) => s + m.points, 0) + precision.points;
+    const max = missions.reduce((s, m) => s + m.max, 0) + precision.max;
+    return { missions, precision, total, max };
+  }
+
+  /** The robot stands wholly inside `zone`. */
+  robotWhollyIn(robot: Robot, zoneId: string) {
+    return boxIn(robotBox(robot), this.zone(zoneId), true);
+  }
+
+  private safeCheck(c: Check, robot: Robot): boolean {
+    try {
+      return this.check(c, robot);
+    } catch (e) {
+      console.warn("score check:", e);
+      return false;
+    }
+  }
+
+  private check(c: Check, robot: Robot): boolean {
+    switch (c.kind) {
+      case "joint": {
+        const v = this.model(c.model).jointPosition(c.joint);
+        return (c.min === undefined || v >= c.min) && (c.max === undefined || v <= c.max);
+      }
+      case "inZone": {
+        const { picture, body } = this.body(c.model, c.body);
+        const z = this.zone(c.zone);
+        if (c.whole) return boxIn(worldBox(picture), z, true);
+        const p = body.translation();
+        return pointIn(p.x, p.z, z);
+      }
+      case "tipped": {
+        const { body } = this.body(c.model, c.body);
+        const r = body.rotation();
+        const up = UP.clone().applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
+        return (Math.acos(Math.max(-1, Math.min(1, up.y))) * 180) / Math.PI >= c.minDeg;
+      }
+      case "moved": {
+        const { id, body } = this.body(c.model, c.body);
+        const d = vec(body.translation()).distanceTo(this.starts.get(`${c.model}/${id}`)!);
+        return (c.min === undefined || d >= c.min) && (c.max === undefined || d <= c.max);
+      }
+      case "robotInZone":
+        return boxIn(robotBox(robot), this.zone(c.zone), !!c.whole);
+    }
+  }
+
+  private model(id: string) {
+    const m = this.byId.get(id);
+    if (!m) throw new Error(`no model ${id}`);
+    return m;
+  }
+
+  /** A model's body: the named one, or its first moving one. */
+  private body(model: string, bodyId?: string) {
+    const m = this.model(model);
+    const all = m.bodiesWithPictures();
+    const dynamic = new Set(m.dynamicBodies());
+    const b = bodyId ? all.find((x) => x.id === bodyId) : (all.find((x) => dynamic.has(x.body)) ?? all[0]);
+    if (!b) throw new Error(`${model}: no body ${bodyId ?? ""}`);
+    return b;
+  }
+}
+
+function maxPoints(items: ScoreItem[]) {
+  const groups = new Map<string, number>();
+  let sum = 0;
+  for (const i of items) {
+    if (i.group) groups.set(i.group, Math.max(groups.get(i.group) ?? 0, i.points));
+    else sum += i.points;
+  }
+  for (const v of groups.values()) sum += v;
+  return sum;
+}
+
+function vec(v: { x: number; y: number; z: number }) {
+  return new THREE.Vector3(v.x, v.y, v.z);
+}
+
+function pointIn(x: number, z: number, zone: Zone) {
+  return Math.abs(x - zone.x) <= zone.w / 2 + EDGE && Math.abs(z - zone.z) <= zone.d / 2 + EDGE;
+}
+
+/** Box over the zone (seen from above): wholly inside, or overlapping at all. */
+function boxIn(b: THREE.Box3, zone: Zone, whole: boolean) {
+  if (b.isEmpty()) return false;
+  const x0 = zone.x - zone.w / 2 - EDGE;
+  const x1 = zone.x + zone.w / 2 + EDGE;
+  const z0 = zone.z - zone.d / 2 - EDGE;
+  const z1 = zone.z + zone.d / 2 + EDGE;
+  if (whole) return b.min.x >= x0 && b.max.x <= x1 && b.min.z >= z0 && b.max.z <= z1;
+  return b.max.x >= x0 && b.min.x <= x1 && b.max.z >= z0 && b.min.z <= z1;
+}
+
+/** The robot's outline seen from above (chassis and arms). */
+export function robotBox(robot: Robot) {
+  const box = worldBox(robot.object);
+  for (const a of robot.arms) box.union(worldBox(a.object));
+  return box;
+}
+
+/** Bounding box where the object is now (not where it was last drawn). */
+function worldBox(o: THREE.Object3D) {
+  o.updateMatrixWorld(true);
+  return new THREE.Box3().setFromObject(o);
+}

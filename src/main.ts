@@ -3,7 +3,9 @@ import { buildField } from "./field/Field";
 import { MAT } from "./field/dimensions";
 import { PhysicsWorld, PHYSICS_DT } from "./physics/PhysicsWorld";
 import { MissionModel } from "./missions/MissionModel";
-import { DEMO_MODELS } from "./missions/demoModels";
+import { PRACTICE_SEASON } from "./missions/season";
+import { Match } from "./missions/Match";
+import { MatchPanel } from "./ui/MatchPanel";
 import { DEFAULT_ROBOT, type RobotConfig } from "./robot/config";
 import { Robot } from "./robot/Robot";
 import { ArmKeys, KeyboardDriver } from "./robot/KeyboardDriver";
@@ -38,11 +40,12 @@ async function start() {
   Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1, bottom: -1, near: 0.5, far: 5 });
   scene.add(sun);
 
-  buildField(scene);
+  const season = PRACTICE_SEASON;
+  buildField(scene, season);
   const physics = await PhysicsWorld.create();
 
-  // Start in the left launch area, facing east.
-  const startPose = { x: -MAT.length / 2 + 0.2, z: MAT.width / 2 - 0.3, theta: 0 };
+  // Start in the left launch area, facing east (the match panel can switch homes).
+  let startPose = { x: -MAT.length / 2 + 0.2, z: MAT.width / 2 - 0.3, theta: 0 };
   await PartLibrary.init().catch((e) => console.warn("parts catalog:", e));
   const stage = document.querySelector<HTMLElement>("#stage")!;
   const app = document.querySelector<HTMLElement>("#app")!;
@@ -83,7 +86,7 @@ async function start() {
   robot = new Robot(physics, (await legoConfig()) ?? DEFAULT_ROBOT, startPose);
   robot.addTo(scene);
 
-  const models = DEMO_MODELS.map((def) => new MissionModel(physics, def));
+  const models = season.models.map((def) => new MissionModel(physics, def));
   for (const m of models) scene.add(m.object);
 
   /** A test drives the physics itself (runProgram): the render loop only draws. */
@@ -92,12 +95,34 @@ async function start() {
   const runner = new ProgramRunner(() => robot, sensors);
   const program = new ProgramPanel(stage, runner, sensors, () => robot, {
     onRun: (code) => {
-      // A run always starts from the launch area with the models in place.
+      if (match.state === "ended") return;
+      if (match.running) {
+        // In a match the field stays as it is; the robot must stand in home.
+        if (match.canLaunch()) runner.start(code);
+        return;
+      }
+      // Practice: every run starts from the launch area with the models in place.
       resetAll();
       runner.start(code);
     },
     onStop: () => runner.stop(),
   });
+
+  const match = new Match(season, models, {
+    robot: () => robot,
+    placeRobot: (pose) => {
+      startPose = pose;
+      robot.startPose = pose;
+      robot.reset(pose);
+      physics.snapAll();
+    },
+    stopProgram: () => runner.stop(),
+    resetField: () => {
+      for (const m of models) m.reset();
+      physics.snapAll();
+    },
+  });
+  const matchPanel = new MatchPanel(stage, match, { onPractice: () => resetAll() });
 
   if (import.meta.env.DEV) {
     Object.assign(window, {
@@ -109,6 +134,7 @@ async function start() {
         physics,
         models,
         runner,
+        match,
         setRobot: (cfg: RobotConfig) => setRobot(cfg),
         designToConfig,
         sensors,
@@ -117,7 +143,7 @@ async function start() {
         runProgram: async (code: string, maxSeconds = 30) => {
           headless = true;
           try {
-            resetAll();
+            if (!match.running) resetAll();
             runner.start(code);
             // Let the program run up to its first await (or fail right away).
             await new Promise((r) => setTimeout(r));
@@ -125,6 +151,7 @@ async function start() {
               beforeStep(PHYSICS_DT);
               physics.step();
               robot.postPhysics(PHYSICS_DT);
+              match.tick(PHYSICS_DT);
               const wait = runner.afterStep(PHYSICS_DT);
               if (wait) await wait;
             }
@@ -192,13 +219,15 @@ async function start() {
     document.querySelector("#telemetry")!,
     document.querySelector("#hint")!,
     {
-      onReset: resetAll,
+      onReset: () => (match.running ? match.returnHome() : resetAll()),
       onCamera: (m) => rig.setMode(m),
       cameraMode: () => rig.mode,
       onToggleCollisions: () => collisions.toggle(),
       collisionsOn: () => collisions.enabled,
       onMode: (m) => setMode(m),
       onToggleProgram: () => program.setVisible(!program.visible),
+      onToggleMatch: () => matchPanel.setVisible(!matchPanel.visible),
+      matchOn: () => matchPanel.visible,
       programOn: () => program.visible,
       mode: () => mode,
     },
@@ -207,7 +236,10 @@ async function start() {
     const tag = (e.target as HTMLElement).tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || mode !== "sim") return;
     if (e.code === "Escape") runner.stop();
-    if (e.code === "KeyR") resetAll();
+    if (e.code === "KeyR") {
+      if (match.running) match.returnHome();
+      else if (match.state === "practice") resetAll();
+    }
     if (e.code === "KeyC") rig.cycle();
     if (e.code === "KeyP") collisions.toggle();
   });
@@ -231,7 +263,7 @@ async function start() {
   let owed = 0;
   const beforeStep = (dt: number) => {
     if (runner.running) runner.control(dt);
-    else {
+    else if (match.state === "practice") {
       keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
       armKeys.apply(robot.arms);
     }
@@ -256,12 +288,16 @@ async function start() {
         physics
           .advanceAsync(f, beforeStep, (dt) => {
             robot.postPhysics(dt);
+            match.tick(dt);
             return runner.afterStep(dt);
           })
           .catch((e) => console.error(e))
           .finally(() => (busy = false));
       } else {
-        physics.advance(f, beforeStep, (dt) => robot.postPhysics(dt));
+        physics.advance(f, beforeStep, (dt) => {
+          robot.postPhysics(dt);
+          match.tick(dt);
+        });
       }
     }
     robot.syncWheels();
@@ -270,6 +306,7 @@ async function start() {
     collisions.update();
     hud.update(robot);
     program.frame();
+    matchPanel.frame();
     renderer.render(scene, rig.camera);
   };
   requestAnimationFrame(loop);
