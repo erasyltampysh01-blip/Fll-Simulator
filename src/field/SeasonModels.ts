@@ -24,7 +24,7 @@ interface Header {
   hulls?: number[];
 }
 
-/** A loaded model: its picture and the convex hull points of each of its parts (model frame, m). */
+/** A loaded model: its picture and the hull points of each convex piece of its parts (model frame, m). */
 export interface DecorModel {
   group: THREE.Group;
   hulls: { points: Float32Array; color: number }[];
@@ -139,7 +139,8 @@ interface Placed {
 
 /**
  * The season's models on the field. With physics, each is a loose LEGO model:
- * a dynamic body made of one convex hull per part, so the robot pushes it,
+ * a dynamic body made of convex pieces (one per straight part, a few for an
+ * L-beam, arch or frame), so the robot pushes it,
  * tips it over, and its sensors see it. reset() puts them all back.
  */
 export class SeasonDecor {
@@ -178,13 +179,19 @@ export class SeasonDecor {
         .setTranslation(start.x, start.y, start.z)
         .setRotation(rot)
         .setCcdEnabled(true)
+        // Hundreds of pieces pressed by a pushing robot: a few extra solver
+        // passes keep the contacts firm instead of springy.
+        .setAdditionalSolverIterations(4)
         .setLinearDamping(0.05)
         .setAngularDamping(0.1),
     );
     for (const h of model.hulls) {
       const desc = R.ColliderDesc.convexHull(h.points);
       if (!desc) continue; // flat part: no volume
-      const col = physics.world.createCollider(withMaterial(desc, "plastic").setDensity(LEGO_DENSITY), body);
+      // A 0.3 mm contact skin: contacts begin just before touching, so a model
+      // resting on the mat or against the robot doesn't jitter.
+      desc.setDensity(LEGO_DENSITY).setContactSkin(0.0003);
+      const col = physics.world.createCollider(withMaterial(desc, "plastic"), body);
       physics.colliderColor.set(col.handle, h.color);
     }
     physics.track(body, g);

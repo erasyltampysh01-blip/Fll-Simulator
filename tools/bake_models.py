@@ -22,7 +22,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bake_parts import Baker, Library, MAIN, IDENTITY  # noqa: E402
+from bake_parts import Baker, Library, MAIN, IDENTITY, apply  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "models"
@@ -101,26 +101,122 @@ def colour_of(code, colours):
     return {"rgb": info["rgb"], "alpha": info["alpha"], "metal": info["metal"]}
 
 
-def hulls_of(parts):
-    """
-    Points spanning the convex hull of every part (LDU, LDraw axes): its extreme
-    vertex along ~100 directions. The field builds the hull from them (Rapier).
-    Tiny parts are left out.
-    """
+def _directions():
     import itertools
     import numpy as np
 
     d = np.array([v for v in itertools.product(range(-2, 3), repeat=3) if any(v)], dtype=np.float64)
     d /= np.linalg.norm(d, axis=1, keepdims=True)
-    d = np.unique(np.round(d, 6), axis=0)
-    hulls = []
-    for pts in parts:
-        P = np.unique(np.round(np.array(pts, dtype=np.float64), 2), axis=0)
-        if len(P) < 4 or (P.max(0) - P.min(0)).max() < 6:
+    return np.unique(np.round(d, 6), axis=0)
+
+
+def _filled(tris, v):
+    """
+    The part as voxels: its surface, plus every cell boxed in on at least five
+    of its six sides (a brick's open underside, sealed insides) - but not the
+    room inside an L, under an arch or in a frame, which stays open.
+    """
+    import numpy as np
+
+    T = np.array(tris, dtype=np.float64)
+    lo = T.reshape(-1, 3).min(0)
+    hi = T.reshape(-1, 3).max(0)
+    n = np.maximum(1, np.ceil((hi - lo) / v).astype(int))
+    surf = np.zeros(n, dtype=bool)
+    edges = np.stack([np.linalg.norm(T[:, 1] - T[:, 0], axis=1), np.linalg.norm(T[:, 2] - T[:, 1], axis=1),
+                      np.linalg.norm(T[:, 0] - T[:, 2], axis=1)], 1).max(1)
+    steps = np.maximum(1, np.ceil(edges / (v * 0.45))).astype(int)
+    for k in np.unique(steps):
+        sel = T[steps == k]
+        w = np.array([(i, j, k - i - j) for i in range(k + 1) for j in range(k + 1 - i)], dtype=np.float64) / k
+        pts = np.einsum("wk,tkc->twc", w, sel).reshape(-1, 3)
+        idx = np.clip(np.floor((pts - lo) / v).astype(int), 0, n - 1)
+        surf[idx[:, 0], idx[:, 1], idx[:, 2]] = True
+    hits = np.zeros(n, dtype=np.int8)
+    for a in range(3):
+        fwd = np.maximum.accumulate(surf, axis=a)
+        back = np.flip(np.maximum.accumulate(np.flip(surf, a), axis=a), a)
+        hits += fwd.astype(np.int8) + back.astype(np.int8)
+    return surf | (hits >= 5), lo
+
+
+def _split(mask, depth, out):
+    """Cut a voxel piece into nearly box-shaped pieces where that saves the most empty room."""
+    import numpy as np
+
+    nz = np.argwhere(mask)
+    if not len(nz):
+        return
+    a0, a1 = nz.min(0), nz.max(0) + 1
+    mask = mask[a0[0]:a1[0], a0[1]:a1[1], a0[2]:a1[2]]
+    box = float(np.prod(a1 - a0))
+    count = int(mask.sum())
+    if depth >= 4 or count < 8 or count >= 0.6 * box:
+        out.append((a0, mask))
+        return
+    best = None
+    for ax in range(3):
+        if mask.shape[ax] < 2:
             continue
-        idx = np.unique((P @ d.T).argmax(0))
-        hulls.append(P[idx].tolist())
-    return hulls
+        others = [o for o in range(3) if o != ax]
+        sl = np.moveaxis(mask, ax, 0)  # slices along ax
+        any_o = [sl.any(axis=(2 if k == 0 else 1)) for k in range(2)]  # per slice: which rows/cols are used
+        for cut in range(1, mask.shape[ax]):
+            vol = 0.0
+            for part in (slice(0, cut), slice(cut, None)):
+                used = [u[part].any(0) for u in any_o]
+                if not all(u.any() for u in used):
+                    vol = None
+                    break
+                ext = [np.flatnonzero(u) for u in used]
+                rows = np.flatnonzero(sl[part].any(axis=(1, 2)))
+                vol += (rows[-1] - rows[0] + 1) * np.prod([e[-1] - e[0] + 1 for e in ext])
+            if vol is not None and (best is None or vol < best[0]):
+                best = (vol, ax, cut)
+    if best is None or best[0] > 0.85 * box:
+        out.append((a0, mask))
+        return
+    _, ax, cut = best
+    lo_part = np.zeros_like(mask)
+    hi_part = np.zeros_like(mask)
+    idx = [slice(None)] * 3
+    idx[ax] = slice(0, cut)
+    lo_part[tuple(idx)] = mask[tuple(idx)]
+    idx[ax] = slice(cut, None)
+    hi_part[tuple(idx)] = mask[tuple(idx)]
+    for piece in (lo_part, hi_part):
+        sub = []
+        _split(piece, depth + 1, sub)
+        out += [(a0 + o, m) for o, m in sub]
+
+
+def part_pieces(tris):
+    """
+    A part (its own LDraw axes, LDU) as convex pieces: points spanning each
+    piece's hull. Straight parts stay one piece; an L-beam, arch or frame is cut
+    into nearly box-shaped pieces so its inside corner stays open.
+    """
+    import numpy as np
+
+    T = np.array(tris, dtype=np.float64)
+    size = (T.reshape(-1, 3).max(0) - T.reshape(-1, 3).min(0)).max()
+    if size < 6:
+        return []
+    v = max(2.0, size / 96)
+    solid, lo = _filled(tris, v)
+    pieces = []
+    _split(solid, 0, pieces)
+    d = _directions()
+    out = []
+    for off, mask in pieces:
+        c = (np.argwhere(mask) + off + 0.5) * v + lo  # voxel centres
+        ext = c[np.unique((c @ d.T).argmax(0))]
+        # Grow to the voxels' outer faces: the centres alone are half a voxel short.
+        corners = np.array([[sx, sy, sz] for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]) * (v / 2)
+        pts = (ext[:, None, :] + corners[None]).reshape(-1, 3)
+        pts = pts[np.unique((pts @ d.T).argmax(0))]
+        out.append(pts)
+    return out
 
 
 def pack(name, tris, colours, hulls=()):
@@ -180,6 +276,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     index = {}
     total = 0
+    pieces_cache = {}
     for io in sorted(folder.glob("*.io")):
         z = zipfile.ZipFile(io)
         files, order = split_files(z.read("model.ldr").decode("utf-8", errors="replace"))
@@ -194,29 +291,37 @@ def main():
             except FileNotFoundError as e:
                 _miss.add(str(e))
 
-        # Every part (not a submodel) becomes one convex hull for the physics.
-        parts = []
+        # Every part (not a submodel) becomes a few convex pieces for the physics,
+        # worked out once per part in its own axes and placed with its matrix.
+        hulls = []
         inside = [False]
 
-        def walk_part(ref, m, colour, invert, depth, record=True, _w=walk, _files=files):
+        def walk_part(ref, m, colour, invert, depth, record=True, _w=walk, _files=files, _lib=baker.lib):
             key = ref.strip().lower().replace("\\", "/")
             if inside[0] or key in _files:
                 return _w(ref, m, colour, invert, depth, record)
-            before = {c: len(t) for c, t in baker.tris.items()}
             inside[0] = True
             try:
                 _w(ref, m, colour, invert, depth, record)
             finally:
                 inside[0] = False
-            pts = [p for c, t in baker.tris.items() for tri in t[before.get(c, 0):] for p in tri]
-            if pts:
-                parts.append(pts)
+            if key not in pieces_cache:
+                sub = Baker(_lib)
+                sub.tris, sub.edges, sub.conns = {}, [], []
+                try:
+                    sub.walk(ref, IDENTITY, MAIN, False, 0, False)
+                except FileNotFoundError:
+                    pass
+                tris = [t for g in sub.tris.values() for t in g]
+                pieces_cache[key] = part_pieces(tris) if tris else []
+            for pts in pieces_cache[key]:
+                hulls.append([apply(m, *p) for p in pts.tolist()])
 
         baker.walk = walk_part
         baker.tris, baker.edges, baker.conns = {}, [], []
         baker.walk(order[0], IDENTITY, MAIN, False, 0, False)
         name = io.stem
-        data, header = pack(name, baker.tris, colours, hulls_of(parts))
+        data, header = pack(name, baker.tris, colours, hulls)
         (OUT / f"{name}.bin").write_bytes(data)
         total += len(data)
         ntri = sum(g["indices"] for g in header["groups"]) // 3
