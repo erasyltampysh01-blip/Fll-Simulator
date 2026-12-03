@@ -40,7 +40,8 @@ export function buildField(scene: THREE.Scene, season: SeasonDef): { mat: THREE.
   mat.position.y = 0; // exactly the physics floor
   mat.receiveShadow = true;
   scene.add(mat);
-  tryLoadMatImage(matMaterial);
+  if (season.mat) loadSeasonMat(matMaterial, season.mat);
+  else tryLoadMatImage(matMaterial);
 
   // Border walls
   const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.8 });
@@ -67,6 +68,33 @@ export function wallBoxes() {
     { x: -halfL - t / 2, y: h / 2, z: 0, sx: t, sy: h, sz: MAT.width }, // west
     { x: halfL + t / 2, y: h / 2, z: 0, sx: t, sy: h, sz: MAT.width }, // east
   ];
+}
+
+/** The season's own picture, true to its proportions, centred against the south wall. */
+async function loadSeasonMat(material: THREE.MeshStandardMaterial, mat: NonNullable<SeasonDef["mat"]>) {
+  try {
+    const image = await new THREE.ImageLoader().loadAsync(mat.image);
+    const pxPerM = 1000;
+    const c = document.createElement("canvas");
+    c.width = Math.round(MAT.length * pxPerM);
+    c.height = Math.round(MAT.width * pxPerM);
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#23262b";
+    g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = "high";
+    const w = mat.length * pxPerM;
+    const h = mat.width * pxPerM;
+    g.drawImage(image, (c.width - w) / 2, c.height - h, w, h);
+    setMatPixels(c, c.width, c.height);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    material.map?.dispose();
+    material.map = tex;
+    material.needsUpdate = true;
+  } catch (e) {
+    console.warn("mat picture:", e);
+  }
 }
 
 async function tryLoadMatImage(material: THREE.MeshStandardMaterial) {

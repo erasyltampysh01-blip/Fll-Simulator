@@ -426,3 +426,96 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .mr-list li.none { color: var(--faint); }
 .mr-actions { display: flex; gap: 8px; }
 .mr-actions > * { flex: 1; height: 36px; }
+
+/* ---------- Compact, closable panels ---------- */
+#stage { --gap: 8px; }
+#app { grid-template-rows: 40px 1fr; }
+
+#telemetry { left: var(--gap); bottom: var(--gap); }
+.cell { padding: 3px 9px; }
+.cell .k { font-size: 9px; }
+.cell .v { font-size: 12px; }
+.status { padding: 0 9px; font-size: 11.5px; }
+#hint { top: auto; bottom: 56px; gap: 10px; padding: 4px 9px; font-size: 11.5px; width: max-content; max-width: min(560px, calc(100% - 16px)); flex-wrap: wrap; justify-content: center; row-gap: 4px; }
+#app.clean #telemetry, #app.clean #hint { display: none; }
+
+.dock { position: absolute; top: var(--gap); display: flex; gap: 5px; z-index: 2; }
+.dock.off { display: none; }
+.dock-left { left: var(--gap); }
+.dock-right { right: var(--gap); }
+.dock-tab {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; min-width: 30px; justify-content: center; padding: 0 10px;
+  border-radius: 8px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); cursor: pointer;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-size: 12px;
+}
+.dock-tab:hover { border-color: var(--accent); }
+.dock-tab b { font: 600 12px var(--mono); color: var(--accent); }
+.dock-tab b:empty { display: none; }
+.dock-run { padding: 0; width: 30px; background: var(--accent); color: #1a1500; border-color: transparent; }
+.dock-run.on { background: #3ecf8e; }
+.dock-run svg.i { fill: currentColor; stroke: none; width: 13px; height: 13px; }
+
+.panel-x {
+  display: grid; place-items: center; width: 22px; height: 22px; flex: none; padding: 0; align-self: center;
+  border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.panel-x:hover { background: var(--active); color: var(--text); }
+.panel-x svg.i { width: 13px; height: 13px; }
+
+#match { left: var(--gap); top: var(--gap); width: 224px; max-height: calc(100% - 64px); }
+.mt-head { align-items: center; gap: 6px; padding: 5px 5px 0 10px; }
+.mt-season { margin-left: auto; min-width: 0; font-size: 10.5px; }
+.mt-clock { padding: 0 10px 2px; }
+.mt-time { font-size: 22px; }
+.mt-score b { font-size: 20px; }
+.mt-row { padding: 2px 10px; }
+.mt-row .tb { height: 22px; font-size: 11.5px; }
+.mt-tokens { gap: 3px; }
+.mt-tokens i { width: 9px; height: 9px; }
+.mt-actions { padding: 5px 10px 3px; }
+.mt-start, .mt-actions .ed-btn { height: 28px; font-size: 12px; }
+.mt-note { padding: 2px 10px 5px; font-size: 10.5px; }
+.state-practice .mt-note { display: none; }
+.mt-missions { padding: 3px 5px 5px; }
+.mt-mission { padding: 3px 5px; }
+.mt-mission + .mt-mission { margin-top: 0; }
+.mt-mhead { font-size: 12px; }
+.mt-mhead[data-mission] { cursor: pointer; }
+.mt-mhead[data-mission]:hover .mt-mname { color: var(--accent); }
+.mt-mhead b { font-size: 12px; }
+
+#program { right: var(--gap); top: var(--gap); bottom: var(--gap); width: 320px; max-width: calc(100% - 16px); }
+.prog-head { padding: 6px 6px 6px 10px; gap: 6px; }
+.prog-head .ed-title { display: none; }
+.prog-slot { width: 22px; height: 22px; }
+.prog-ex { height: 24px; max-width: 130px; min-width: 0; }
+.prog-ports { gap: 3px; padding: 0 8px 6px; }
+.prog-port { padding: 2px 5px; column-gap: 5px; border-radius: 6px; }
+.prog-port b { width: 16px; height: 16px; font-size: 10px; }
+.prog-port .n { font-size: 10px; line-height: 1.25; }
+.prog-port .v { font-size: 11px; min-height: 14px; }
+.prog-bar { padding: 5px 8px; }
+.prog-run, .prog-stop { height: 28px; }
+.prog-stop { width: 28px; }
+.prog-log { height: 72px; padding: 4px 10px; }
+.prog-ref { padding: 0 10px; }
+.prog-ref summary { padding: 5px 0; }
+
+.ed-palette { left: var(--gap); top: var(--gap); bottom: var(--gap); width: 216px; padding: 8px 8px 0 9px; }
+.ed-inspector { right: var(--gap); top: var(--gap); bottom: var(--gap); width: 240px; }
+.ed-inspector section { padding: 9px 11px; }
+.ed-toolbar { top: var(--gap); }
+#editor.no-palette .ed-palette, #editor.no-inspector .ed-inspector { display: none; }
+/* Between the two panels there isn't always room for the toolbar on top. */
+@media (max-width: 1100px) { .ed-toolbar { top: auto; bottom: var(--gap); } }
+@media (max-width: 900px) {
+  .ed-palette { width: 170px; }
+  .ed-inspector { width: 200px; }
+  #match { width: 200px; }
+  #program { width: 280px !important; }
+  .dock-tab span { display: none; }
+}
+
+/* A season without missions: the match panel is just the timer. */
+#match.unscored .mt-score, #match.unscored .mt-row:has(.mt-tokens), #match.unscored .mt-missions, #match.unscored .mt-note { display: none; }
+#match.unscored .mt-actions { padding-bottom: 8px; }

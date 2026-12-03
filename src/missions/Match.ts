@@ -122,7 +122,7 @@ export class Match {
    */
   returnHome() {
     this.host.stopProgram();
-    if (this.state === "running" && !this.inHome()) {
+    if (this.state === "running" && this.tokens > 0 && !this.inHome()) {
       this.tokens = Math.max(0, this.tokens - 1);
       this.notice = { key: "mt_tokenLost", at: performance.now() };
     }

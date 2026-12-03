@@ -14,6 +14,8 @@ export interface HudActions {
   onCamera(mode: CameraMode): void;
   onToggleProgram(): void;
   onToggleMatch(): void;
+  onToggleClean(): void;
+  cleanOn(): boolean;
   matchOn(): boolean;
   programOn(): boolean;
   cameraMode(): CameraMode;
@@ -61,6 +63,7 @@ export class Hud {
       </div>
       <button class="tb sim-only" data-act="match" data-tip="${t("mt_toggle")}">${icon("flag")}<span class="label">${t("mt_title")}</span></button>
       <button class="tb sim-only" data-act="program" data-tip="${t("pg_toggle")}">${icon("code")}<span class="label">${t("pg_title")}</span></button>
+      <button class="tb icon sim-only" data-act="clean" data-tip="${t("ui_clean")} (H)" aria-label="${t("ui_clean")}">${icon("eye")}</button>
       <button class="tb sim-only" data-act="reset">${icon("reset")}<span class="label">${t("reset")}</span><kbd>R</kbd></button>
       <span class="vsep sim-only"></span>
       <div class="group" data-tip="${t("lang")}">
@@ -86,6 +89,8 @@ export class Hud {
       <span><kbd>R</kbd> ${t("reset").toLowerCase()}</span>
       <span><kbd>C</kbd> ${t("h_cam")}</span>
       <span><kbd>P</kbd> ${t("h_collisions")}</span>
+      <span><kbd>1</kbd><kbd>2</kbd> ${t("h_panels")}</span>
+      <span><kbd>H</kbd> ${t("h_clean")}</span>
     `;
 
     this.v = {};
@@ -108,6 +113,7 @@ export class Hud {
     this.bar.querySelector('[data-act="collisions"]')!.addEventListener("click", () => this.actions.onToggleCollisions());
     this.bar.querySelector('[data-act="program"]')!.addEventListener("click", () => this.actions.onToggleProgram());
     this.bar.querySelector('[data-act="match"]')!.addEventListener("click", () => this.actions.onToggleMatch());
+    this.bar.querySelector('[data-act="clean"]')!.addEventListener("click", () => this.actions.onToggleClean());
     // Keep keyboard driving working after clicking a toolbar button.
     this.bar.querySelectorAll("button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
     this.setHint(this.hintShown);
@@ -141,6 +147,7 @@ export class Hud {
     this.bar.querySelector('[data-act="collisions"]')?.classList.toggle("on", this.actions.collisionsOn());
     this.bar.querySelector('[data-act="program"]')?.classList.toggle("on", this.actions.programOn());
     this.bar.querySelector('[data-act="match"]')?.classList.toggle("on", this.actions.matchOn());
+    this.bar.querySelector('[data-act="clean"]')?.classList.toggle("on", this.actions.cleanOn());
     const cam = this.actions.cameraMode();
     if (cam !== this.lastCam) {
       this.lastCam = cam;

@@ -18,6 +18,8 @@ export class MatchPanel {
   private lastNotice = 0;
   private sheet: ScoreSheet | null = null;
   visible = true;
+  /** Missions whose scoring items are unfolded. */
+  private readonly unfolded = new Set<string>();
 
   constructor(
     stage: HTMLElement,
@@ -28,6 +30,13 @@ export class MatchPanel {
     this.overlay.id = "match-result";
     stage.append(this.root, this.overlay);
     match.onChange = () => this.render();
+    this.root.addEventListener("click", (e) => {
+      const id = (e.target as HTMLElement).closest<HTMLElement>("[data-mission]")?.dataset.mission;
+      if (!id) return;
+      if (!this.unfolded.delete(id)) this.unfolded.add(id);
+      const list = this.root.querySelector<HTMLElement>("[data-missions]");
+      if (list && this.sheet) list.innerHTML = this.missionsHtml(this.sheet);
+    });
     onLangChange(() => this.render());
     this.render();
   }
@@ -42,13 +51,14 @@ export class MatchPanel {
     const st = m.state;
     this.sheet = m.result ?? this.safeScore();
     const sheet = this.sheet;
-    this.root.className = `state-${st}`;
+    this.root.className = `state-${st}${m.season.missions.length ? "" : " unscored"}`;
     this.root.classList.toggle("hidden", !this.visible);
     const tokens = Array.from({ length: m.season.precisionTokens }, (_, i) => `<i class="${i < m.tokens ? "on" : ""}"></i>`).join("");
     this.root.innerHTML = `
       <div class="mt-head">
         <span class="ed-title">${st === "practice" ? t("mt_practice") : t("mt_title")}</span>
         <span class="mt-season">${name(m.season)}</span>
+        <button class="panel-x" data-panel-close="match" title="${t("ui_close")} (1)" aria-label="${t("ui_close")}">${icon("close")}</button>
       </div>
       <div class="mt-clock">
         <div class="mt-time" data-time>${clock(m.timeLeft)}</div>
@@ -112,9 +122,10 @@ export class MatchPanel {
         .filter((i, k, all) => !i.item.group || i.points > 0 || (!all.some((o) => o.item.group === i.item.group && o.points > 0) && all.findIndex((o) => o.item.group === i.item.group) === k))
         .map((i) => `<li class="${i.points > 0 ? "met" : ""}"><span>${name(i.item)}</span><b>${i.points > 0 ? "+" + i.points : i.item.points}</b></li>`)
         .join("");
-      return `<div class="mt-mission${r.points > 0 ? " got" : ""}">
-        <div class="mt-mhead"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span><b>${r.points}<small>/${r.max}</small></b></div>
-        <ul>${items}</ul>
+      const open = this.unfolded.has(r.mission.id);
+      return `<div class="mt-mission${r.points > 0 ? " got" : ""}${open ? " open" : ""}">
+        <div class="mt-mhead" data-mission="${r.mission.id}"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span><b>${r.points}<small>/${r.max}</small></b></div>
+        ${open ? `<ul>${items}</ul>` : ""}
       </div>`;
     });
     rows.push(`<div class="mt-mission${sheet.precision.points > 0 ? " got" : ""}">
@@ -126,8 +137,9 @@ export class MatchPanel {
   private renderResult() {
     const m = this.match;
     const r = m.result;
-    this.overlay.classList.toggle("show", m.state === "ended" && !!r);
-    if (m.state !== "ended" || !r) {
+    const show = m.state === "ended" && !!r && m.season.missions.length > 0;
+    this.overlay.classList.toggle("show", show);
+    if (!show || !r) {
       this.overlay.innerHTML = "";
       return;
     }
@@ -175,6 +187,7 @@ export class MatchPanel {
     this.lastScore = now;
     const sheet = this.safeScore();
     if (!sheet) return;
+    this.sheet = sheet;
     const total = this.root.querySelector<HTMLElement>("[data-total]");
     if (total) total.textContent = String(sheet.total);
     const list = this.root.querySelector<HTMLElement>("[data-missions]");

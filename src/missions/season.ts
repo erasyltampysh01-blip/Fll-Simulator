@@ -1,5 +1,6 @@
 import type { ModelDef } from "./types";
 import { DEMO_MODELS } from "./demoModels";
+import type { DecorDef } from "../field/SeasonModels";
 
 /**
  * A season: the mission models, the zones printed on the mat, and how a match is
@@ -61,6 +62,14 @@ export interface SeasonDef {
   ru: string;
   kk: string;
   models: ModelDef[];
+  /**
+   * The printed mat picture and its real size, m. It lies centred on the table
+   * against the south wall; what it doesn't cover is bare table. Without it the
+   * mat is drawn from the zones and lines below.
+   */
+  mat?: { image: string; length: number; width: number };
+  /** Mission models shown on the field as they are, without physics yet. */
+  decor?: DecorDef[];
   zones: Zone[];
   /** Launch areas: the robot starts and is handled only here. */
   homes: { left: Zone; right: Zone };
@@ -205,5 +214,55 @@ export const PRACTICE_SEASON: SeasonDef = {
         { id: "part", ru: "Робот частично на стоянке", kk: "Робот жартылай тұрақта", check: { kind: "robotInZone", zone: "parking" }, points: 10, group: "park" },
       ],
     },
+  ],
+};
+
+// ---------------------------------------------------------------------------
+// BIOGLOW: the team's mat picture, driving practice only (no models, no missions).
+// ---------------------------------------------------------------------------
+
+/** The picture is 922 × 525; at the full table width that makes the mat this long. */
+const BIOGLOW_MAT = { image: "/bioglow.webp", length: (1.143 * 922) / 525, width: 1.143 };
+/** Launch areas: squares inside the quarter circles in the two south corners. */
+const LAUNCH = 0.4;
+const launchX = BIOGLOW_MAT.length / 2 - LAUNCH / 2;
+/** A spot given as a fraction of the mat picture: 0..1 from the left, 0..1 from the top. */
+const at = (file: string, fx: number, fy: number, rot = 0): DecorDef => ({
+  file,
+  x: (fx - 0.5) * BIOGLOW_MAT.length,
+  z: (fy - 0.5) * BIOGLOW_MAT.width,
+  rot,
+});
+
+export const BIOGLOW_SEASON: SeasonDef = {
+  id: "bioglow",
+  ru: "BIOGLOW",
+  kk: "BIOGLOW",
+  mat: BIOGLOW_MAT,
+  matchSeconds: 150,
+  precisionTokens: 0,
+  precisionPoints: [0],
+  homes: {
+    left: { id: "homeL", x: -launchX, z: HALF_W - LAUNCH / 2, w: LAUNCH, d: LAUNCH, color: "#f5503b", ru: "База", kk: "База" },
+    right: { id: "homeR", x: launchX, z: HALF_W - LAUNCH / 2, w: LAUNCH, d: LAUNCH, color: "#3b6ff5", ru: "База", kk: "База" },
+  },
+  zones: [],
+  models: [],
+  missions: [],
+  // Where the photos show them (fractions of the mat picture; rot = degrees).
+  decor: [
+    at("M01", 0.4, 0.91),
+    at("M02", 0.32, 0.54),
+    at("M03", 0.05, 0.43),
+    at("M04", 0.075, 0.17, 90),
+    at("M05", 0.19, 0.08),
+    at("M06", 0.77, 0.09),
+    at("M07", 0.28, 0.1),
+    at("M08", 0.39, 0.09),
+    at("M09", 0.71, 0.45),
+    at("M10", 0.55, 0.34),
+    at("M11", 0.955, 0.12, 90),
+    at("M12", 0.5, 0.46),
+    at("M13", 0.65, 0.93),
   ],
 };

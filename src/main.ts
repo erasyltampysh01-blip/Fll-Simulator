@@ -3,7 +3,7 @@ import { buildField } from "./field/Field";
 import { MAT } from "./field/dimensions";
 import { PhysicsWorld, PHYSICS_DT } from "./physics/PhysicsWorld";
 import { MissionModel } from "./missions/MissionModel";
-import { PRACTICE_SEASON } from "./missions/season";
+import { BIOGLOW_SEASON } from "./missions/season";
 import { Match } from "./missions/Match";
 import { MatchPanel } from "./ui/MatchPanel";
 import { DEFAULT_ROBOT, type RobotConfig } from "./robot/config";
@@ -11,6 +11,8 @@ import { Robot } from "./robot/Robot";
 import { ArmKeys, KeyboardDriver } from "./robot/KeyboardDriver";
 import { CameraRig } from "./ui/CameraRig";
 import { Hud } from "./ui/Hud";
+import { Dock } from "./ui/Dock";
+import { placeDecor } from "./field/SeasonModels";
 import { CollisionView } from "./ui/CollisionView";
 import { setLang, getLang } from "./i18n";
 import { Editor } from "./editor/Editor";
@@ -40,12 +42,14 @@ async function start() {
   Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1, bottom: -1, near: 0.5, far: 5 });
   scene.add(sun);
 
-  const season = PRACTICE_SEASON;
+  const season = BIOGLOW_SEASON;
   buildField(scene, season);
   const physics = await PhysicsWorld.create();
+  // The mission models stream in after the field is up; each brings its own fixed colliders.
+  if (season.decor) void placeDecor(scene, season.decor, physics);
 
   // Start in the left launch area, facing east (the match panel can switch homes).
-  let startPose = { x: -MAT.length / 2 + 0.2, z: MAT.width / 2 - 0.3, theta: 0 };
+  let startPose = { x: season.homes.left.x, z: MAT.width / 2 - 0.3, theta: 0 };
   await PartLibrary.init().catch((e) => console.warn("parts catalog:", e));
   const stage = document.querySelector<HTMLElement>("#stage")!;
   const app = document.querySelector<HTMLElement>("#app")!;
@@ -131,6 +135,9 @@ async function start() {
           return robot;
         },
         editor,
+        get rig() {
+          return rig;
+        },
         physics,
         models,
         runner,
@@ -208,6 +215,8 @@ async function start() {
     }
   }
 
+  const dock = new Dock(app, stage, match, matchPanel, program, runner);
+
   const resetAll = () => {
     runner.stop();
     robot.reset();
@@ -225,10 +234,12 @@ async function start() {
       onToggleCollisions: () => collisions.toggle(),
       collisionsOn: () => collisions.enabled,
       onMode: (m) => setMode(m),
-      onToggleProgram: () => program.setVisible(!program.visible),
-      onToggleMatch: () => matchPanel.setVisible(!matchPanel.visible),
-      matchOn: () => matchPanel.visible,
-      programOn: () => program.visible,
+      onToggleProgram: () => dock.toggle("program"),
+      onToggleMatch: () => dock.toggle("match"),
+      onToggleClean: () => dock.toggleClean(),
+      matchOn: () => dock.isOpen("match"),
+      programOn: () => dock.isOpen("program"),
+      cleanOn: () => dock.clean,
       mode: () => mode,
     },
   );
@@ -242,6 +253,10 @@ async function start() {
     }
     if (e.code === "KeyC") rig.cycle();
     if (e.code === "KeyP") collisions.toggle();
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === "Digit1") dock.toggle("match");
+    if (e.code === "Digit2") dock.toggle("program");
+    if (e.code === "KeyH") dock.toggleClean();
   });
 
   const resize = () => {
@@ -307,6 +322,7 @@ async function start() {
     hud.update(robot);
     program.frame();
     matchPanel.frame();
+    dock.frame();
     renderer.render(scene, rig.camera);
   };
   requestAnimationFrame(loop);

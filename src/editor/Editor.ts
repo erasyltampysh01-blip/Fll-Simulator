@@ -1062,6 +1062,7 @@ export class Editor {
         </div>
       </aside>
       <div class="ed-toolbar panel">
+        <button class="tb icon" data-act="palette" data-tip="${t("ed_togglePalette")}">${icon("panelLeft")}</button>
         <button class="tb icon" data-act="undo" data-tip="${t("ed_undo")}">${icon("undo")}</button>
         <button class="tb icon" data-act="redo" data-tip="${t("ed_redo")}">${icon("redo")}</button>
         <span class="vsep"></span>
@@ -1082,6 +1083,7 @@ export class Editor {
         <button class="tb" data-view="iso" data-tip="${t("ed_viewIso")}">3D</button>
         <span class="vsep"></span>
         <button class="tb icon" data-act="help" data-tip="${t("ed_help")}">${icon("help")}</button>
+        <button class="tb icon tip-end" data-act="inspector" data-tip="${t("ed_toggleInspector")}">${icon("panelRight")}</button>
       </div>
       <div class="ed-help panel${this.helpOpen ? "" : " hidden"}">${this.helpHtml()}</div>
       <aside class="ed-inspector panel"></aside>
@@ -1115,6 +1117,20 @@ export class Editor {
 
     const tb = this.el.querySelector<HTMLElement>(".ed-toolbar")!;
     const on = (act: string, fn: () => void) => tb.querySelector(`[data-act="${act}"]`)!.addEventListener("click", fn);
+    for (const name of ["palette", "inspector"]) {
+      const btn = tb.querySelector<HTMLElement>(`[data-act="${name}"]`)!;
+      const key = `editor.hide.${name}`;
+      const show = (hidden: boolean) => {
+        this.el.classList.toggle(`no-${name}`, hidden);
+        btn.classList.toggle("on", !hidden);
+      };
+      show(localStorage.getItem(key) === "1");
+      on(name, () => {
+        const hidden = !this.el.classList.contains(`no-${name}`);
+        localStorage.setItem(key, hidden ? "1" : "0");
+        show(hidden);
+      });
+    }
     on("undo", () => this.undo());
     on("redo", () => this.redo());
     on("starter", () => {

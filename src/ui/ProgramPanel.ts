@@ -154,7 +154,7 @@ export class ProgramPanel {
     stage.appendChild(this.root);
     this.store = load();
     const w = Number(localStorage.getItem(WIDTH_KEY));
-    if (w >= 300 && w <= 900) this.root.style.width = `${w}px`;
+    if (w >= 280 && w <= 900) this.root.style.width = `${w}px`;
     this.render();
     onLangChange(() => this.render());
     runner.onChange = () => this.refresh();
@@ -195,6 +195,7 @@ export class ProgramPanel {
           <option value="">${t("pg_examples")}…</option>
           ${EXAMPLES.map((e, i) => `<option value="${i}">${t(e.key)}</option>`).join("")}
         </select>
+        <button class="panel-x" data-panel-close="program" title="${t("ui_close")} (2)" aria-label="${t("ui_close")}">${icon("close")}</button>
       </div>
       <div class="prog-ports" title="${t("pg_portsTip")}"></div>
       <div class="prog-code">
@@ -276,7 +277,7 @@ export class ProgramPanel {
     const startX = e.clientX;
     const startW = this.root.getBoundingClientRect().width;
     const move = (ev: PointerEvent) => {
-      const w = Math.max(300, Math.min(900, startW + (startX - ev.clientX)));
+      const w = Math.max(280, Math.min(900, startW + (startX - ev.clientX)));
       this.root.style.width = `${w}px`;
     };
     const up = () => {
