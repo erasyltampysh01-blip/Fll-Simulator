@@ -12,7 +12,7 @@ import { ArmKeys, KeyboardDriver } from "./robot/KeyboardDriver";
 import { CameraRig } from "./ui/CameraRig";
 import { Hud } from "./ui/Hud";
 import { Dock } from "./ui/Dock";
-import { placeDecor } from "./field/SeasonModels";
+import { SeasonDecor } from "./field/SeasonModels";
 import { CollisionView } from "./ui/CollisionView";
 import { setLang, getLang } from "./i18n";
 import { Editor } from "./editor/Editor";
@@ -45,8 +45,9 @@ async function start() {
   const season = BIOGLOW_SEASON;
   buildField(scene, season);
   const physics = await PhysicsWorld.create();
-  // The mission models stream in after the field is up; each brings its own fixed colliders.
-  if (season.decor) void placeDecor(scene, season.decor, physics);
+  // The mission models stream in after the field is up; the robot can push them around.
+  const decor = new SeasonDecor(scene, physics);
+  if (season.decor) void decor.load(season.decor);
 
   // Start in the left launch area, facing east (the match panel can switch homes).
   let startPose = { x: season.homes.left.x, z: MAT.width / 2 - 0.3, theta: 0 };
@@ -123,6 +124,7 @@ async function start() {
     stopProgram: () => runner.stop(),
     resetField: () => {
       for (const m of models) m.reset();
+      decor.reset();
       physics.snapAll();
     },
   });
@@ -140,6 +142,7 @@ async function start() {
         },
         physics,
         models,
+        decor,
         runner,
         match,
         setRobot: (cfg: RobotConfig) => setRobot(cfg),
@@ -221,6 +224,7 @@ async function start() {
     runner.stop();
     robot.reset();
     for (const m of models) m.reset();
+    decor.reset();
     physics.snapAll();
   };
   const hud = new Hud(
