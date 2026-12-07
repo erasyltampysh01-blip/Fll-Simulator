@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { MissionModel } from "./MissionModel";
 import type { Check, MissionDef, ScoreItem, SeasonDef, Zone } from "./season";
 import type { Robot } from "../robot/Robot";
+import type { SeasonDecor } from "../field/SeasonModels";
 
 export interface ItemResult {
   item: ScoreItem;
@@ -38,6 +39,7 @@ export class Scorer {
   constructor(
     readonly season: SeasonDef,
     models: MissionModel[],
+    private readonly decor?: SeasonDecor,
   ) {
     for (const z of [...season.zones, season.homes.left, season.homes.right]) this.zones.set(z.id, z);
     for (const m of models) this.byId.set(m.def.id, m);
@@ -93,30 +95,70 @@ export class Scorer {
   private check(c: Check, robot: Robot): boolean {
     switch (c.kind) {
       case "joint": {
-        const v = this.model(c.model).jointPosition(c.joint);
+        let v: number;
+        if (this.byId.has(c.model)) {
+          v = this.model(c.model).jointPosition(c.joint);
+        } else if (this.decor) {
+          const piece = this.decor.findPiece(c.model, c.joint);
+          if (!piece) return false;
+          v = this.decor.angle(c.model, c.joint);
+        } else {
+          return false;
+        }
         return (c.min === undefined || v >= c.min) && (c.max === undefined || v <= c.max);
       }
       case "inZone": {
-        const { picture, body } = this.body(c.model, c.body);
+        const target = this.bodyOrDecor(c.model, c.body);
+        if (!target) return false;
         const z = this.zone(c.zone);
-        if (c.whole) return boxIn(worldBox(picture), z, true);
-        const p = body.translation();
+        if (c.whole) return boxIn(worldBox(target.picture), z, true);
+        const p = target.body.translation();
         return pointIn(p.x, p.z, z);
       }
       case "tipped": {
-        const { body } = this.body(c.model, c.body);
-        const r = body.rotation();
+        const target = this.bodyOrDecor(c.model, c.body);
+        if (!target) return false;
+        const r = target.body.rotation();
         const up = UP.clone().applyQuaternion(new THREE.Quaternion(r.x, r.y, r.z, r.w));
         return (Math.acos(Math.max(-1, Math.min(1, up.y))) * 180) / Math.PI >= c.minDeg;
       }
       case "moved": {
-        const { id, body } = this.body(c.model, c.body);
-        const d = vec(body.translation()).distanceTo(this.starts.get(`${c.model}/${id}`)!);
+        const target = this.bodyOrDecor(c.model, c.body);
+        if (!target) return false;
+        const d = vec(target.body.translation()).distanceTo(target.start);
         return (c.min === undefined || d >= c.min) && (c.max === undefined || d <= c.max);
       }
       case "robotInZone":
         return boxIn(robotBox(robot), this.zone(c.zone), !!c.whole);
+      case "inHeight": {
+        const target = this.bodyOrDecor(c.model, c.body);
+        if (!target) return false;
+        const y = target.body.translation().y;
+        return (c.min === undefined || y >= c.min) && (c.max === undefined || y <= c.max);
+      }
+      case "touching": {
+        const a = this.bodyOrDecor(c.modelA, c.bodyA);
+        const b = this.bodyOrDecor(c.modelB, c.bodyB);
+        if (!a || !b) return false;
+        const tol = c.tolerance ?? 0.004;
+        const boxA = worldBox(a.picture).expandByScalar(tol);
+        const boxB = worldBox(b.picture);
+        return boxA.intersectsBox(boxB);
+      }
     }
+  }
+
+  private bodyOrDecor(model: string, bodyId?: string) {
+    if (this.byId.has(model)) {
+      const b = this.body(model, bodyId);
+      return { body: b.body, picture: b.picture, start: this.starts.get(`${model}/${b.id}`)! };
+    }
+    if (this.decor) {
+      const p = this.decor.findPiece(model, bodyId ?? "base");
+      if (!p) return null;
+      return { body: p.body, picture: p.group, start: vec(p.start) };
+    }
+    return null;
   }
 
   private model(id: string) {

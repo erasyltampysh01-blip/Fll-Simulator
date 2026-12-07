@@ -222,6 +222,24 @@ export class Editor {
     return designToConfig(this.design).config;
   }
 
+  /** Clone of the current robot design (for full project export). */
+  exportDesign(): RobotDesign {
+    const d = cloneDesign(this.design);
+    return { ...d, parts: d.parts.map((p) => ({ ...p })) };
+  }
+
+  /** Replace the current robot design (used by project import & drag-and-drop). */
+  importDesign(d: RobotDesign): boolean {
+    const known = d.parts.filter((p) => PartLibrary.has(p.part));
+    if (!known.length && d.parts.length) return false;
+    this.select(null);
+    this.change((cur) => {
+      cur.name = d.name;
+      cur.parts = known;
+    });
+    return true;
+  }
+
   /** Identifies the current design (changes whenever the robot does). */
   designKey() {
     return JSON.stringify(this.design.parts);

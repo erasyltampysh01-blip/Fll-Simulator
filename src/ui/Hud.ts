@@ -11,6 +11,12 @@ export interface HudActions {
   onReset(): void;
   onToggleCollisions(): void;
   collisionsOn(): boolean;
+  onToggleTrail(): void;
+  trailOn(): boolean;
+  onToggleRuler(): void;
+  rulerOn(): boolean;
+  onToggleLab(): void;
+  labOn(): boolean;
   onCamera(mode: CameraMode): void;
   onToggleProgram(): void;
   onToggleMatch(): void;
@@ -24,9 +30,13 @@ export interface HudActions {
 /** Top bar, telemetry strip and the keyboard hint. */
 export class Hud {
   private v: Record<string, HTMLElement> = {};
+  private btns: Record<string, HTMLElement | null> = {};
+  private camBtns: HTMLElement[] = [];
   private status!: HTMLElement;
   private hintShown = true;
   private lastCam: CameraMode | null = null;
+  private fpsFrames = 0;
+  private fpsAt = performance.now();
 
   constructor(
     private bar: HTMLElement,
@@ -61,23 +71,28 @@ export class Hud {
           (m) => `<button class="tb icon" data-cam="${m}" data-tip="${t(`cam_${m}` as StringKey)}" aria-label="${t(`cam_${m}` as StringKey)}">${icon(camIcons[m])}</button>`,
         ).join("")}
       </div>
-      <button class="tb sim-only" data-act="match" data-tip="${t("mt_toggle")}">${icon("flag")}<span class="label">${t("mt_title")}</span></button>
-      <button class="tb sim-only" data-act="program" data-tip="${t("pg_toggle")}">${icon("code")}<span class="label">${t("pg_title")}</span></button>
-      <button class="tb icon sim-only" data-act="clean" data-tip="${t("ui_clean")} (H)" aria-label="${t("ui_clean")}">${icon("eye")}</button>
+      <button class="tb sim-only" data-act="match" data-tip="${t("mt_toggle")} (1)">${icon("flag")}<span class="label">${t("mt_title")}</span></button>
+      <button class="tb sim-only" data-act="program" data-tip="${t("pg_toggle")} (2)">${icon("code")}<span class="label">${t("pg_title")}</span></button>
+      <button class="tb sim-only" data-act="lab" data-tip="${t("lab_toggle")} (3)">${icon("sliders")}<span class="label">${t("lab_title")}</span></button>
+      <div class="group sim-only">
+        <button class="tb icon" data-act="trail" data-tip="${t("trail_toggle")}" aria-label="${t("trail_toggle")}">${icon("trail")}</button>
+        <button class="tb icon" data-act="ruler" data-tip="${t("ruler_toggle")}" aria-label="${t("ruler_toggle")}">${icon("ruler")}</button>
+        <button class="tb icon" data-act="collisions" data-tip="${t("collisions")} (P)" aria-label="${t("collisions")}">${icon("collisions")}</button>
+        <button class="tb icon" data-act="clean" data-tip="${t("ui_clean")} (H)" aria-label="${t("ui_clean")}">${icon("eye")}</button>
+      </div>
       <button class="tb sim-only" data-act="reset">${icon("reset")}<span class="label">${t("reset")}</span><kbd>R</kbd></button>
       <span class="vsep sim-only"></span>
       <div class="group" data-tip="${t("lang")}">
         <button class="tb" data-lang="ru">РУС</button>
         <button class="tb" data-lang="kk">ҚАЗ</button>
       </div>
-      <button class="tb icon sim-only" data-act="collisions" data-tip="${t("collisions")}" aria-label="${t("collisions")}">${icon("collisions")}</button>
       <button class="tb icon tip-end sim-only" data-act="help" data-tip="${t("help")}" aria-label="${t("help")}">${icon("help")}</button>
     `;
 
-    const cell = (key: string, label: StringKey) =>
-      `<div class="cell"><div class="k">${t(label)}</div><div class="v" data-v="${key}">–</div></div>`;
+    const cell = (key: string, label: StringKey, unit?: string) =>
+      `<div class="cell"><div class="k">${t(label)}</div><div class="v"><span data-v="${key}">–</span>${unit ? `<small>${unit}</small>` : ""}</div></div>`;
     this.telemetry.innerHTML = `
-      ${cell("speed", "speed")}${cell("gyro", "gyro")}${cell("encL", "encL")}${cell("encR", "encR")}${cell("pos", "pos")}
+      ${cell("speed", "speed", t("unitSpeed"))}${cell("gyro", "gyro")}${cell("encL", "encL")}${cell("encR", "encR")}${cell("pos", "pos")}${cell("fps", "fps")}
       <div class="status" data-v="status"><span class="dot"></span><span data-v="statusText"></span></div>
     `;
 
@@ -88,8 +103,9 @@ export class Hud {
       <span><kbd>Q</kbd><kbd>E</kbd> ${t("h_arm")}</span>
       <span><kbd>R</kbd> ${t("reset").toLowerCase()}</span>
       <span><kbd>C</kbd> ${t("h_cam")}</span>
+      <span><kbd>T</kbd><kbd>M</kbd> ${t("h_tools")}</span>
       <span><kbd>P</kbd> ${t("h_collisions")}</span>
-      <span><kbd>1</kbd><kbd>2</kbd> ${t("h_panels")}</span>
+      <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> ${t("h_panels")}</span>
       <span><kbd>H</kbd> ${t("h_clean")}</span>
     `;
 
@@ -97,6 +113,18 @@ export class Hud {
     this.telemetry.querySelectorAll<HTMLElement>("[data-v]").forEach((el) => (this.v[el.dataset.v!] = el));
     this.status = this.v.status;
     this.lastCam = null;
+
+    this.camBtns = [...this.bar.querySelectorAll<HTMLElement>("[data-cam]")];
+    this.btns = {
+      collisions: this.bar.querySelector('[data-act="collisions"]'),
+      program: this.bar.querySelector('[data-act="program"]'),
+      match: this.bar.querySelector('[data-act="match"]'),
+      lab: this.bar.querySelector('[data-act="lab"]'),
+      trail: this.bar.querySelector('[data-act="trail"]'),
+      ruler: this.bar.querySelector('[data-act="ruler"]'),
+      clean: this.bar.querySelector('[data-act="clean"]'),
+      help: this.bar.querySelector('[data-act="help"]'),
+    };
 
     this.bar.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((b) =>
       b.addEventListener("click", () => this.actions.onCamera(b.dataset.cam as CameraMode)),
@@ -109,11 +137,14 @@ export class Hud {
       b.addEventListener("click", () => this.actions.onMode(b.dataset.mode as AppMode)),
     );
     this.bar.querySelector('[data-act="reset"]')!.addEventListener("click", () => this.actions.onReset());
-    this.bar.querySelector('[data-act="help"]')!.addEventListener("click", () => this.setHint(!this.hintShown));
-    this.bar.querySelector('[data-act="collisions"]')!.addEventListener("click", () => this.actions.onToggleCollisions());
-    this.bar.querySelector('[data-act="program"]')!.addEventListener("click", () => this.actions.onToggleProgram());
-    this.bar.querySelector('[data-act="match"]')!.addEventListener("click", () => this.actions.onToggleMatch());
-    this.bar.querySelector('[data-act="clean"]')!.addEventListener("click", () => this.actions.onToggleClean());
+    this.btns.help?.addEventListener("click", () => this.setHint(!this.hintShown));
+    this.btns.collisions?.addEventListener("click", () => this.actions.onToggleCollisions());
+    this.btns.trail?.addEventListener("click", () => this.actions.onToggleTrail());
+    this.btns.ruler?.addEventListener("click", () => this.actions.onToggleRuler());
+    this.btns.lab?.addEventListener("click", () => this.actions.onToggleLab());
+    this.btns.program?.addEventListener("click", () => this.actions.onToggleProgram());
+    this.btns.match?.addEventListener("click", () => this.actions.onToggleMatch());
+    this.btns.clean?.addEventListener("click", () => this.actions.onToggleClean());
     // Keep keyboard driving working after clicking a toolbar button.
     this.bar.querySelectorAll("button").forEach((b) => b.addEventListener("mouseup", () => b.blur()));
     this.setHint(this.hintShown);
@@ -127,31 +158,44 @@ export class Hud {
   private setHint(show: boolean) {
     this.hintShown = show;
     this.hint.classList.toggle("hidden", !show);
-    this.bar.querySelector('[data-act="help"]')?.classList.toggle("on", show);
+    this.btns.help?.classList.toggle("on", show);
   }
 
   update(robot: Robot) {
     const d = robot.drive;
     const r = robot.cfg.wheelDiameter / 2;
     const v = ((d.left.speed + d.right.speed) / 2) * (Math.PI / 180) * r;
-    this.v.speed.innerHTML = `${(v * 100).toFixed(1)}<small>${t("unitSpeed")}</small>`;
+    this.v.speed.textContent = (v * 100).toFixed(1);
     this.v.gyro.textContent = `${d.heading.toFixed(1)}°`;
     this.v.encL.textContent = `${Math.round(d.left.angle)}°`;
     this.v.encR.textContent = `${Math.round(d.right.angle)}°`;
     this.v.pos.textContent = `${(d.pose.x * 1000).toFixed(0)} · ${(-d.pose.z * 1000).toFixed(0)}`;
 
+    this.fpsFrames++;
+    const now = performance.now();
+    if (now - this.fpsAt >= 500) {
+      const fps = Math.round((this.fpsFrames * 1000) / (now - this.fpsAt));
+      this.v.fps.textContent = String(fps);
+      this.fpsFrames = 0;
+      this.fpsAt = now;
+    }
+
     const slipping = robot.isSlipping;
     this.status.classList.toggle("warn", slipping);
-    this.v.statusText.textContent = slipping ? t("slipping") : t("ok");
+    const statusLabel = slipping ? t("slipping") : t("ok");
+    if (this.v.statusText.textContent !== statusLabel) this.v.statusText.textContent = statusLabel;
 
-    this.bar.querySelector('[data-act="collisions"]')?.classList.toggle("on", this.actions.collisionsOn());
-    this.bar.querySelector('[data-act="program"]')?.classList.toggle("on", this.actions.programOn());
-    this.bar.querySelector('[data-act="match"]')?.classList.toggle("on", this.actions.matchOn());
-    this.bar.querySelector('[data-act="clean"]')?.classList.toggle("on", this.actions.cleanOn());
+    this.btns.collisions?.classList.toggle("on", this.actions.collisionsOn());
+    this.btns.trail?.classList.toggle("on", this.actions.trailOn());
+    this.btns.ruler?.classList.toggle("on", this.actions.rulerOn());
+    this.btns.lab?.classList.toggle("on", this.actions.labOn());
+    this.btns.program?.classList.toggle("on", this.actions.programOn());
+    this.btns.match?.classList.toggle("on", this.actions.matchOn());
+    this.btns.clean?.classList.toggle("on", this.actions.cleanOn());
     const cam = this.actions.cameraMode();
     if (cam !== this.lastCam) {
       this.lastCam = cam;
-      this.bar.querySelectorAll<HTMLElement>("[data-cam]").forEach((b) => b.classList.toggle("on", b.dataset.cam === cam));
+      this.camBtns.forEach((b) => b.classList.toggle("on", b.dataset.cam === cam));
     }
   }
 }

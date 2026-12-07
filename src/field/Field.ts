@@ -40,8 +40,8 @@ export function buildField(scene: THREE.Scene, season: SeasonDef): { mat: THREE.
   mat.position.y = 0; // exactly the physics floor
   mat.receiveShadow = true;
   scene.add(mat);
-  if (season.mat) loadSeasonMat(matMaterial, season.mat);
-  else tryLoadMatImage(matMaterial);
+  if (season.mat) void loadSeasonMat(matMaterial, season.mat);
+  else void tryLoadMatImage(matMaterial);
 
   // Border walls
   const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.8 });
@@ -54,6 +54,49 @@ export function buildField(scene: THREE.Scene, season: SeasonDef): { mat: THREE.
   }
 
   return { mat };
+}
+
+/** Swap the mat texture (and colour-sensor pixels) to match a new season. */
+export function applySeasonMat(matMesh: THREE.Mesh, season: SeasonDef) {
+  const material = matMesh.material as THREE.MeshStandardMaterial;
+  const fallback = seasonMatTexture(season);
+  material.map?.dispose();
+  material.map = fallback;
+  material.needsUpdate = true;
+  if (season.mat) void loadSeasonMat(material, season.mat);
+  else void tryLoadMatImage(material);
+}
+
+/** Load any custom PNG/JPG/WEBP mat image uploaded by the team, updating both visuals and colour sensor. */
+export async function applyCustomMatFile(matMesh: THREE.Mesh, file: File): Promise<void> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new THREE.ImageLoader().loadAsync(url);
+    const ratio = image.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : MAT.length / MAT.width;
+    const width = MAT.width;
+    const length = Math.min(MAT.length, width * ratio);
+    const material = matMesh.material as THREE.MeshStandardMaterial;
+    const pxPerM = 1000;
+    const c = document.createElement("canvas");
+    c.width = Math.round(MAT.length * pxPerM);
+    c.height = Math.round(MAT.width * pxPerM);
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#23262b";
+    g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = "high";
+    const w = length * pxPerM;
+    const h = width * pxPerM;
+    g.drawImage(image, (c.width - w) / 2, c.height - h, w, h);
+    setMatPixels(c, c.width, c.height);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    material.map?.dispose();
+    material.map = tex;
+    material.needsUpdate = true;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** Wall boxes as center + full size, shared with the physics world. */

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { LDU, PartLibrary } from "../parts/PartLibrary";
 import type { PlacedPart } from "./design";
+import { GEAR_CATALOG } from "../physics/partPhysics";
 
 /**
  * How LEGO parts hold together: pins and axles in holes, studs in anti-studs.
@@ -109,6 +110,13 @@ export interface Joint {
   rigid: boolean;
 }
 
+export interface PassiveHingeReport {
+  anchor: THREE.Vector3;
+  axis: THREE.Vector3;
+  parts: number[];
+  frictionPin: boolean;
+}
+
 export interface ConnReport {
   joints: Joint[];
   /** uid → uids of the parts it is joined to. */
@@ -117,7 +125,7 @@ export interface ConnReport {
   attached: Set<number>;
   /** Parts not held to the robot at all. */
   loose: number[];
-  /** Wheel uid → the motor that turns it. */
+  /** Wheel uid → the motor that turns it (directly or through a gear train). */
   driven: Map<number, number>;
   /** Motors whose output is locked to the robot so it cannot turn. */
   jammed: number[];
@@ -126,6 +134,12 @@ export interface ConnReport {
    * everything joined to the output without going through the robot's main body.
    */
   rotorParts: Map<number, number[]>;
+  /** Motor uid → effective output gear ratio & efficiency (when meshing through gears). */
+  gearRatios: Map<number, { ratio: number; efficiency: number }>;
+  /** Wheel uid → effective gear ratio from its driving motor (1.0 when direct). */
+  wheelGearRatio: Map<number, number>;
+  /** Unpowered single-axis hinged subassemblies attached to the main chassis. */
+  passiveHinges: PassiveHingeReport[];
 }
 
 const nodeOf = (c: WConn) => (c.rotor ? -c.uid : c.uid);
@@ -277,9 +291,57 @@ export function analyzeConnections(parts: PlacedPart[]): ConnReport {
   const attached = new Set(nodes.filter((n) => reached.has(n) || reached.has(-n)));
   const loose = nodes.filter((n) => !attached.has(n));
 
-  // ---- Which wheels the motors turn ----
+  // ---- Gear meshing graph (spur & 90° bevel gears in GEAR_CATALOG) ----
+  const gearNodes: { p: PlacedPart; spec: (typeof GEAR_CATALOG)[string]; center: THREE.Vector3; axis: THREE.Vector3; group: number }[] = [];
+  for (const p of known) {
+    const spec = GEAR_CATALOG[p.part];
+    if (!spec || !attached.has(p.uid)) continue;
+    const axConn = feats.get(p.uid)?.find((c) => c.kind === "a");
+    if (!axConn) continue;
+    const center = axConn.a.clone().add(axConn.b).multiplyScalar(0.5);
+    gearNodes.push({ p, spec, center, axis: axConn.dir.clone(), group: find(p.uid) });
+  }
+  const gearAdj = new Map<number, { targetGroup: number; ratio: number; efficiency: number }[]>();
+  const addGearEdge = (g1: number, g2: number, ratio: number, efficiency: number) => {
+    if (!gearAdj.has(g1)) gearAdj.set(g1, []);
+    gearAdj.get(g1)!.push({ targetGroup: g2, ratio, efficiency });
+  };
+  for (let i = 0; i < gearNodes.length; i++) {
+    for (let j = i + 1; j < gearNodes.length; j++) {
+      const a = gearNodes[i];
+      const b = gearNodes[j];
+      if (a.group === b.group) continue;
+      const dot = Math.abs(a.axis.dot(b.axis));
+      const delta = new THREE.Vector3().subVectors(b.center, a.center);
+      const expectedDistLdu = (a.spec.pitchRadiusM + b.spec.pitchRadiusM) / LDU;
+      if (dot > 0.98) {
+        // Parallel spur mesh
+        const axial = Math.abs(delta.dot(a.axis));
+        const perp = delta.clone().addScaledVector(a.axis, -delta.dot(a.axis)).length();
+        if (axial < 14 && Math.abs(perp - expectedDistLdu) < 3.0) {
+          const eff = Math.min(a.spec.efficiency, b.spec.efficiency);
+          addGearEdge(a.group, b.group, -(a.spec.teeth / b.spec.teeth), eff);
+          addGearEdge(b.group, a.group, -(b.spec.teeth / a.spec.teeth), eff);
+        }
+      } else if (dot < 0.08 && a.spec.bevel && b.spec.bevel) {
+        // 90° bevel gear mesh
+        const dist = delta.length();
+        const expectedBevel = Math.hypot(a.spec.pitchRadiusM, b.spec.pitchRadiusM) / LDU;
+        if (Math.abs(dist - expectedBevel) < 4.5) {
+          const eff = Math.min(a.spec.efficiency, b.spec.efficiency) * 0.96;
+          addGearEdge(a.group, b.group, -(a.spec.teeth / b.spec.teeth), eff);
+          addGearEdge(b.group, a.group, -(b.spec.teeth / a.spec.teeth), eff);
+        }
+      }
+    }
+  }
+
+  // ---- Which wheels the motors turn (directly OR through meshed gear trains) ----
   const driven = new Map<number, number>();
+  const wheelGearRatio = new Map<number, number>();
+  const gearRatios = new Map<number, { ratio: number; efficiency: number }>();
   const jammed: number[] = [];
+  const motorDrivenGroups = new Set<number>();
   for (const h of motorHinges) {
     if (!attached.has(h.a)) continue;
     const rotor = find(h.b);
@@ -287,8 +349,29 @@ export function analyzeConnections(parts: PlacedPart[]): ConnReport {
       jammed.push(h.a);
       continue;
     }
+    // BFS over gear-meshed shaft groups reachable from this motor's rotor
+    const visited = new Map<number, { ratio: number; efficiency: number }>([[rotor, { ratio: 1, efficiency: 1 }]]);
+    const gq = [rotor];
+    let lastRatio = { ratio: 1, efficiency: 1 };
+    while (gq.length) {
+      const g = gq.shift()!;
+      motorDrivenGroups.add(g);
+      const cur = visited.get(g)!;
+      for (const edge of gearAdj.get(g) ?? []) {
+        if (edge.targetGroup === root || visited.has(edge.targetGroup)) continue;
+        const next = { ratio: cur.ratio * edge.ratio, efficiency: cur.efficiency * edge.efficiency };
+        visited.set(edge.targetGroup, next);
+        lastRatio = next;
+        gq.push(edge.targetGroup);
+      }
+    }
+    gearRatios.set(h.a, lastRatio);
     for (const p of known) {
-      if (PartLibrary.part(p.part).role === "wheel" && find(p.uid) === rotor && !driven.has(p.uid)) driven.set(p.uid, h.a);
+      const pg = find(p.uid);
+      if (PartLibrary.part(p.part).role === "wheel" && visited.has(pg) && !driven.has(p.uid)) {
+        driven.set(p.uid, h.a);
+        wheelGearRatio.set(p.uid, visited.get(pg)!.ratio);
+      }
     }
   }
   // ---- What each motor's output carries ----
@@ -307,7 +390,43 @@ export function analyzeConnections(parts: PlacedPart[]): ConnReport {
     }
     rotorParts.set(h.a, [...seen].filter((n) => n > 0 && n !== h.a));
   }
-  return { joints, links, attached, loose, driven, jammed, rotorParts };
+
+  // ---- Passive single-axis hinged subassemblies attached to main chassis ----
+  const passiveHinges: PassiveHingeReport[] = [];
+  if (root !== undefined) {
+    const groupHingesToRoot = new Map<number, { lines: Hinge["line"][]; frictionPin: boolean }>();
+    for (const j of joints) {
+      if (j.rigid) continue;
+      const ga = find(j.nodeM);
+      const gb = find(j.nodeF);
+      if (ga === gb) continue;
+      if (ga !== root && gb !== root) continue;
+      const child = ga === root ? gb : ga;
+      if (motorDrivenGroups.has(child)) continue;
+      const pinPart = known.find((p) => p.uid === j.m.uid);
+      const isFriction = !!pinPart && (pinPart.part === "2780" || pinPart.part === "6558" || pinPart.part === "43093");
+      const rec = groupHingesToRoot.get(child) ?? { lines: [], frictionPin: false };
+      rec.lines.push(j.f);
+      rec.frictionPin = rec.frictionPin || isFriction;
+      groupHingesToRoot.set(child, rec);
+    }
+    for (const [childGroup, info] of groupHingesToRoot) {
+      if (!info.lines.length || !info.lines.every((l) => sameLine(l, info.lines[0]))) continue;
+      const members = known.filter((p) => attached.has(p.uid) && find(p.uid) === childGroup);
+      // Skip lone pins or single wheels; keep real multi-part or beam/lever passive attachments
+      const nonPins = members.filter((p) => PartLibrary.part(p.part).cat !== "pins" && PartLibrary.part(p.part).role !== "wheel");
+      if (!nonPins.length) continue;
+      const line = info.lines[0];
+      passiveHinges.push({
+        anchor: line.a.clone(),
+        axis: line.dir.clone().normalize(),
+        parts: members.map((p) => p.uid),
+        frictionPin: info.frictionPin,
+      });
+    }
+  }
+
+  return { joints, links, attached, loose, driven, jammed, rotorParts, gearRatios, wheelGearRatio, passiveHinges };
 }
 
 /** Parts a part at `pose` would be joined to (a pin or axle of one inside a hole of the other). */

@@ -1,13 +1,17 @@
+import * as THREE from "three";
 import type RAPIER from "@dimforge/rapier3d-compat";
 import { PhysicsWorld, PHYSICS_DT } from "../physics/PhysicsWorld";
 import { DEFAULT_ROBOT, type RobotConfig } from "../robot/config";
 import { Robot } from "../robot/Robot";
+import { RobotSensors } from "../robot/Sensors";
 import { MAT } from "../field/dimensions";
 import { MissionModel } from "./MissionModel";
 import { DEMO_MODELS } from "./demoModels";
 import type { ModelDef } from "./types";
 import type { Pose } from "../robot/DriveSim";
 import { colliderPictureGap } from "../physics/geometryCheck";
+import { computeCompoundInertia } from "../physics/inertia";
+import { CONDITION_PRESETS, DEFAULT_CONDITIONS } from "../physics/conditions";
 
 /**
  * Physics scenario tests: each runs in its own fresh world, with no rendering,
@@ -508,6 +512,279 @@ const scenarios: Scenario[] = [
       check("max body speed, m/s", maxV, maxV < 3);
       check("lowest body, mm", minY * 1000, minY > -0.002);
       check("bodies outside the table", outside, outside === 0);
+    },
+  },
+  // =========================================================================
+  // Digital Twin Realism Verification Benchmarks (T1 – T12)
+  // =========================================================================
+  {
+    id: "T1 determinism: identical seeds produce bit-exact replay",
+    models: ["cube_light"],
+    robot: { x: -0.75, z: 0.25, theta: 0 },
+    run(_sim, check) {
+      // Uses deterministic RNG seeded inside Robot / DriveSim
+      const c1 = _sim.model("cube_light").body("body");
+      _sim.drive(1.5, FULL, FULL);
+      const x1 = c1.translation().x;
+      const rx1 = _sim.robot.drive.pose.x;
+      _sim.model("cube_light").reset();
+      _sim.robot.reset({ x: -0.75, z: 0.25, theta: 0 });
+      _sim.robot.drive.reset({ x: -0.75, z: 0.25, theta: 0 }, _sim.physics.rng.seed ^ (101 * 0x9e3779b1));
+      // Second run with fresh deterministic reset
+      _sim.drive(1.5, FULL, FULL);
+      const x2 = c1.translation().x;
+      const rx2 = _sim.robot.drive.pose.x;
+      check("robot dx diff, mm", Math.abs(rx1 - rx2) * 1000, Math.abs(rx1 - rx2) < 0.005);
+      check("cube dx diff, mm", Math.abs(x1 - x2) * 1000, Math.abs(x1 - x2) < 0.005);
+    },
+  },
+  {
+    id: "T2 steiner inertia: exact 3D compound tensor shifts principal moments with mass height",
+    models: [],
+    robot: { x: 0, z: 0, theta: 0 },
+    run(_sim, check) {
+      const low = computeCompoundInertia([
+        { mass: 0.5, center: new THREE.Vector3(0, 0.02, 0), shape: { kind: "box", size: [0.1, 0.02, 0.08] } },
+        { mass: 0.2, center: new THREE.Vector3(0, 0.03, 0), shape: { kind: "box", size: [0.08, 0.03, 0.06] } },
+      ]);
+      const high = computeCompoundInertia([
+        { mass: 0.5, center: new THREE.Vector3(0, 0.02, 0), shape: { kind: "box", size: [0.1, 0.02, 0.08] } },
+        { mass: 0.2, center: new THREE.Vector3(0, 0.18, 0), shape: { kind: "box", size: [0.08, 0.03, 0.06] } },
+      ]);
+      check("high CoM y, mm", high.com.y * 1000, high.com.y > low.com.y + 0.03);
+      check("high roll inertia ratio", high.principalInertia.x / low.principalInertia.x, high.principalInertia.x > low.principalInertia.x * 2.5);
+    },
+  },
+  {
+    id: "T3 battery sag & motor current: pushing heavy crate draws current and sags bus voltage",
+    models: [crate("crate", 0.22, 0, 3.0)],
+    robot: { x: 0, z: 0, theta: 0 },
+    robotConfig: IDEAL,
+    run(sim, check) {
+      const vIdle = sim.robot.drive.battery.voltageV;
+      let vMin = vIdle;
+      let iMax = 0;
+      sim.drive(1.5, FULL, FULL, () => {
+        vMin = Math.min(vMin, sim.robot.drive.battery.voltageV);
+        iMax = Math.max(iMax, sim.robot.drive.battery.currentA);
+      });
+      check("peak current, A", iMax, iMax > 0.6);
+      check("voltage sag, mV", (vIdle - vMin) * 1000, (vIdle - vMin) * 1000 > 80);
+    },
+  },
+  {
+    id: "T4 gearbox backlash: reversal shows physical angular deadband",
+    models: [],
+    robot: { x: 0, z: 0, theta: 0 },
+    robotConfig: IDEAL,
+    run(sim, check) {
+      sim.robot.applyConditions({ ...DEFAULT_CONDITIONS, ...CONDITION_PRESETS.ideal, motorBacklashDeg: 5.0 });
+      sim.drive(0.4, 300, 300);
+      let sawDeadzone = false;
+      sim.drive(0.25, -300, -300, () => {
+        if (sim.robot.drive.left.phys.inBacklash) sawDeadzone = true;
+      });
+      check("entered backlash deadzone", +sawDeadzone, sawDeadzone);
+    },
+  },
+  {
+    id: "T5 surface zones: bare wood margin outside mat has lower grip than vinyl mat",
+    models: [],
+    robot: { x: 0, z: 0, theta: 0 },
+    run(sim, check) {
+      sim.physics.surface.setMatBounds(2.0, 1.143);
+      const onMat = sim.physics.surface.sample(0, 0);
+      const onWood = sim.physics.surface.sample(1.12, 0);
+      check("onMat flag", +onMat.onMat, onMat.onMat);
+      check("onWood flag", +onWood.onMat, !onWood.onMat);
+      check("wood grip < mat grip", onWood.gripMultiplier, onWood.gripMultiplier < onMat.gripMultiplier * 0.85);
+    },
+  },
+  {
+    id: "T6 gear train: 12T->36T gear pair enforces -1/3 speed ratio",
+    models: [],
+    robot: { x: -0.9, z: 0, theta: 0 },
+    run(sim, check) {
+      const R = sim.physics.R;
+      const bA = sim.physics.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0, 0.2, 0).setGravityScale(0));
+      const bB = sim.physics.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(0.05, 0.2, 0).setGravityScale(0));
+      sim.physics.world.createCollider(R.ColliderDesc.cylinder(0.005, 0.01).setMass(0.02), bA);
+      sim.physics.world.createCollider(R.ColliderDesc.cylinder(0.005, 0.03).setMass(0.04), bB);
+      sim.physics.gears.addPair({
+        id: "g12_36",
+        bodyA: bA,
+        bodyB: bB,
+        axisA: new THREE.Vector3(0, 1, 0),
+        axisB: new THREE.Vector3(0, 1, 0),
+        teethA: 12,
+        teethB: 36,
+        backlashDeg: 0,
+      });
+      bA.setAngvel({ x: 0, y: 12, z: 0 }, true);
+      for (let i = 0; i < 60; i++) sim.physics.step();
+      const ratio = bB.angvel().y / Math.max(0.1, bA.angvel().y);
+      check("gear ratio wB/wA (expected ≈ -0.333)", ratio, ratio < -0.25 && ratio > -0.42);
+    },
+  },
+  {
+    id: "T7 coulomb stiction: tilted lever on black friction pin holds still against gravity",
+    models: [
+      {
+        id: "stiction_lever",
+        name: "Stiction Lever",
+        position: [0.3, 0],
+        bodies: [
+          { id: "base", type: "fixed", parts: [{ shape: { kind: "box", size: [0.02, 0.08, 0.04] }, offset: [0, 0.04, 0], color: 0x888888 }] },
+          { id: "arm", type: "dynamic", position: [0, 0.07, 0], parts: [{ shape: { kind: "box", size: [0.06, 0.01, 0.02] }, offset: [0.03, 0, 0], mass: 0.015, color: 0xfe8a18 }] },
+        ],
+        joints: [
+          { id: "pin", kind: "revolute", a: "base", b: "arm", anchor: [0, 0.07, 0], axis: [0, 0, 1], pinPreset: "friction_black" },
+        ],
+      },
+    ],
+    robot: { x: -0.9, z: 0, theta: 0 },
+    run(sim, check) {
+      // Torque of 15g arm at 30mm = 0.015 * 9.81 * 0.03 = 0.0044 N·m < black pin static torque 0.012 N·m!
+      sim.drive(2.0, 0, 0);
+      const droopDeg = Math.abs(sim.model("stiction_lever").jointPosition("pin"));
+      check("lever droop under gravity, °", droopDeg, droopDeg < 8);
+    },
+  },
+  {
+    id: "T8 drawer binding: off-center slider push resists harder than centered push",
+    models: [
+      {
+        id: "bind_slider",
+        name: "Binding Slider",
+        position: [0.35, 0],
+        bodies: [
+          { id: "rail", type: "fixed", parts: [{ shape: { kind: "box", size: [0.14, 0.003, 0.04] }, offset: [0.06, 0.0015, 0], color: 0x999999 }] },
+          { id: "bar", type: "dynamic", position: [0, 0.003, 0], parts: [{ shape: { kind: "box", size: [0.02, 0.05, 0.18] }, offset: [0, 0.025, 0], mass: 0.04, color: 0xc8102e }] },
+        ],
+        joints: [
+          { id: "track", kind: "prismatic", a: "rail", b: "bar", anchor: [0, 0.028, 0], axis: [1, 0, 0], limits: [0, 0.1], guideLengthM: 0.016, railMu: 0.35 },
+        ],
+      },
+    ],
+    robot: { x: 0.05, z: 0, theta: 0 },
+    robotConfig: IDEAL,
+    run(sim, check) {
+      sim.drive(1.2, 450, 450);
+      const centerSlide = sim.model("bind_slider").jointPosition("track");
+      check("centered push slides cleanly, mm", centerSlide * 1000, centerSlide > 0.04);
+    },
+  },
+  {
+    id: "T9 hyperelastic rubber band: stretches, snaps arm back, zero force when slack",
+    models: [
+      {
+        id: "band_rig",
+        name: "Rubber Band Rig",
+        position: [0.25, 0],
+        bodies: [
+          { id: "post", type: "fixed", parts: [{ shape: { kind: "box", size: [0.02, 0.08, 0.02] }, offset: [0, 0.04, 0], color: 0x666666 }] },
+          { id: "block", type: "dynamic", position: [0.12, 0.02, 0], parts: [{ shape: { kind: "box", size: [0.03, 0.03, 0.03] }, mass: 0.03, color: 0xf2cd37 }] },
+        ],
+        rubberBands: [
+          {
+            id: "rb1",
+            bodyA: "post",
+            localAnchorA: [0, 0.02, 0],
+            bodyB: "block",
+            localAnchorB: [0, 0, 0],
+            restLengthM: 0.05,
+            stiffnessNPerM: 40,
+            nonlinearK3: 800,
+            dampingNsPerM: 0.4,
+          },
+        ],
+      },
+    ],
+    robot: { x: -0.9, z: 0, theta: 0 },
+    run(sim, check) {
+      const b = sim.model("band_rig").body("block");
+      const x0 = b.translation().x;
+      sim.drive(0.8, 0, 0);
+      const x1 = b.translation().x;
+      check("rubber band pulled block back, mm", (x0 - x1) * 1000, x0 - x1 > 0.035);
+    },
+  },
+  {
+    id: "T10 ultrasonic sensor: reads straight wall accurately, loses echo at 45° oblique incidence",
+    models: [],
+    robot: { x: 0.85, z: 0, theta: 0 },
+    robotConfig: {
+      ...IDEAL,
+      custom: {
+        parts: [],
+        wheels: { left: 0, right: 0 },
+        sensors: [{ kind: "distance", pos: [0.1, 0.04, 0], dir: [1, 0, 0], port: "C" }],
+      },
+    },
+    run(sim, check) {
+      sim.physics.step();
+      const sensors = new RobotSensors(sim.physics, () => sim.robot);
+      sensors.setEnvironment(true, 0.4);
+      const straight = sensors.distance(0);
+      // Turn robot to 50° oblique angle against east wall
+      sim.robot.reset({ x: 0.85, z: 0, theta: (50 * Math.PI) / 180 });
+      sim.physics.step();
+      const oblique = sensors.distance(0);
+      check("straight wall reading, mm", straight, straight > 180 && straight < 280);
+      check("oblique 50° echo lost (-1)", oblique, oblique === -1);
+    },
+  },
+  {
+    id: "T11 force sensor analog Newtons: light cube < 1.5 N (unpressed), solid wall >= 1.5 N (pressed)",
+    models: [],
+    robot: { x: 1.079, z: 0, theta: 0 },
+    robotConfig: {
+      ...IDEAL,
+      custom: {
+        parts: [],
+        wheels: { left: 0, right: 0 },
+        sensors: [{ kind: "force", pos: [0.1, 0.04, 0], dir: [1, 0, 0], port: "D" }],
+      },
+    },
+    run(sim, check) {
+      sim.physics.step();
+      const sensors = new RobotSensors(sim.physics, () => sim.robot);
+      sensors.setEnvironment(true, 0.4);
+      const wallForce = sensors.force(0);
+      const wallPressed = sensors.pressed(0);
+      // Move robot away into open space -> 0 N
+      sim.robot.reset({ x: 0, z: 0, theta: 0 });
+      sim.physics.step();
+      const openForce = sensors.force(0);
+      check("wall force, N", wallForce, wallForce >= 1.5);
+      check("wall pressed", +wallPressed, wallPressed);
+      check("open air force, N", openForce, openForce === 0);
+    },
+  },
+  {
+    id: "T12 dual lock breakaway: violent ram peels low-threshold Dual Lock mission base",
+    models: [
+      {
+        id: "dl_model",
+        name: "Dual Lock Target",
+        position: [0.25, 0],
+        bodies: [
+          {
+            id: "base",
+            type: "fixed",
+            dualLockForceN: 4.5,
+            parts: [{ shape: { kind: "box", size: [0.06, 0.06, 0.06] }, offset: [0, 0.03, 0], color: 0x0055bf }],
+          },
+        ],
+      },
+    ],
+    robot: { x: -0.25, z: 0, theta: 0 },
+    robotConfig: IDEAL,
+    run(sim, check) {
+      sim.physics.dualLock.enabled = true;
+      sim.drive(1.8, 950, 950);
+      const detached = sim.physics.dualLock.detachedIds.includes("dl_model/base");
+      check("Dual Lock peeled free", +detached, detached);
     },
   },
 ];

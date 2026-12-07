@@ -3,16 +3,21 @@ import {
   DEFAULT_ROBOT,
   type ArmDef,
   type AttachmentDef,
+  type ExtraCasterDef,
+  type ExtraWheelDef,
   type MotorSize,
+  type PassiveHingeDef,
   type PortDevice,
   type RobotConfig,
   type SensorKind,
   type SensorMount,
 } from "../robot/config";
-import { LDU, PartLibrary } from "../parts/PartLibrary";
+import { LDU, PartLibrary, type PartVoxels } from "../parts/PartLibrary";
 import type { StringKey } from "../i18n";
 import { partMatrix, PORTS, type Port, type RobotDesign } from "./design";
 import { analyzeConnections, localConns } from "./connections";
+import { computeCompoundInertia, type MassElement } from "../physics/inertia";
+import { materialForPart, tireSpecForPart } from "../physics/partPhysics";
 
 export interface DesignIssue {
   key: StringKey;
@@ -37,10 +42,24 @@ export interface DesignReport {
   };
 }
 
-/** Parts below this height are trimmed so they don't scrape the floor collider, m. */
-const FLOOR_GAP = 0.002;
-/** ABS density × how much of a part's bounding box is actually plastic. */
+/** Tiny clearance tolerance (0.5 mm) to flag truly floor-scraping parts without hiding real scrapes. */
+const FLOOR_WARN_GAP = 0.0005;
+/** ABS density × average hollow fill factor for unweighed Technic parts. */
 const FILL_DENSITY = 1050 * 0.22;
+/** Hollow / concave parts that MUST use voxel sub-box decomposition so openings stay physically open. */
+const HOLLOW_PARTS = new Set([
+  "64179", // Frame 5x7
+  "39794", // Frame 7x11
+  "39790", // Frame 11x15
+  "32140", // L-beam 2x4
+  "32526", // L-beam 3x5
+  "60484", // T-beam 3x3
+  "32271", // Bent 3x7
+  "6629",  // Bent 4x6
+  "32009", // Double bent
+  "99773", // Triangle
+  "55615", // Corner 3x3
+]);
 
 interface Measured {
   uid: number;
@@ -58,18 +77,19 @@ interface Measured {
 }
 
 /**
- * Turns an editor design into the simulator's robot: drive wheels, caster, mass and
- * center of mass from the real parts, a box collider per part, and the parts
- * themselves as the robot's look. Catalog bounding boxes are enough, so this works
- * before any part geometry is loaded.
+ * Turns an editor design into a physically faithful simulator RobotConfig:
+ * - Exact 3D Steiner compound inertia tensor from every individual LEGO part
+ * - Multi-box voxel colliders for hollow frames & L/bent beams (open interiors!)
+ * - Real per-part physical materials (rubber tires, steel caster, glossy/matte ABS)
+ * - Supports 2WD, 4WD, 6WD, extra passive idler wheels, multiple casters, geared trains & passive hinges
  */
 export function designToConfig(design: RobotDesign): DesignReport {
   const errors: DesignIssue[] = [];
   const warnings: DesignIssue[] = [];
   const parts: Measured[] = [];
   const all = new THREE.Box3();
-  // Only parts that really hold together make the robot; loose ones stay behind.
   const conn = analyzeConnections(design.parts);
+
   for (const p of design.parts) {
     if (!PartLibrary.has(p.part) || !conn.attached.has(p.uid)) continue;
     const info = PartLibrary.part(p.part);
@@ -96,7 +116,12 @@ export function designToConfig(design: RobotDesign): DesignReport {
   }
   const totalMass = parts.reduce((s, p) => s + p.mass, 0);
   const allSize = parts.length ? all.getSize(new THREE.Vector3()) : new THREE.Vector3();
-  const stats: DesignReport["stats"] = { mass: totalMass, parts: parts.length, size: [allSize.x, allSize.y, allSize.z], loose: conn.loose.length };
+  const stats: DesignReport["stats"] = {
+    mass: totalMass,
+    parts: parts.length,
+    size: [allSize.x, allSize.y, allSize.z],
+    loose: conn.loose.length,
+  };
 
   const hasHub = parts.some((p) => p.role === "hub");
   if (!hasHub) errors.push({ key: "e_noHub" });
@@ -112,7 +137,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
   if (conn.loose.length) errors.push({ key: "e_loose", args: { n: conn.loose.length }, uids: conn.loose });
   if (conn.jammed.length) errors.push({ key: "e_jammed", uids: conn.jammed });
 
-  // ---- Drive wheels: two wheels on one lateral axis ----
+  // ---- Drive wheels: primary pair on one lateral axis ----
   const wheels = parts
     .filter((p) => p.role === "wheel")
     .map((p) => {
@@ -122,8 +147,8 @@ export function designToConfig(design: RobotDesign): DesignReport {
     });
   for (const w of wheels) if (!w.axisOk) warnings.push({ key: "w_wheelAxis", uids: [w.p.uid] });
   type W = (typeof wheels)[number];
-  /** Two wheels on one lateral axis; with `drive`, each turned by its own motor. */
-  const findPair = (drive: boolean): [W, W] | null => {
+
+  const findPair = (requireDrive: boolean): [W, W] | null => {
     let pair: [W, W] | null = null;
     let best = 0;
     for (let i = 0; i < wheels.length; i++) {
@@ -131,7 +156,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
         const a = wheels[i];
         const b = wheels[j];
         if (!a.axisOk || !b.axisOk) continue;
-        if (drive) {
+        if (requireDrive) {
           const ma = conn.driven.get(a.p.uid);
           const mb = conn.driven.get(b.p.uid);
           if (ma === undefined || mb === undefined || ma === mb) continue;
@@ -153,18 +178,17 @@ export function designToConfig(design: RobotDesign): DesignReport {
     if (!geo) {
       errors.push({ key: wheels.length < 2 ? "e_needWheels" : "e_wheelPair" });
     } else {
-      // The wheels stand right, but the motors don't turn them.
       const idle = geo.filter((w) => !conn.driven.has(w.p.uid)).map((w) => w.p.uid);
       if (idle.length) errors.push({ key: "e_notDriven", uids: idle });
       else errors.push({ key: "e_sameMotor", uids: geo.map((w) => w.p.uid) });
     }
     return { config: null, errors, warnings, stats };
   }
+
   const [wl, wr] = pair;
   if (Math.abs(wl.radius - wr.radius) > 0.001) warnings.push({ key: "w_wheelMismatch", uids: [wl.p.uid, wr.p.uid] });
   const r = (wl.radius + wr.radius) / 2;
   const track = wr.p.center.z - wl.p.center.z;
-  // Robot origin: on the floor under the middle of the drive axle.
   const origin = new THREE.Vector3(
     (wl.p.center.x + wr.p.center.x) / 2,
     (wl.p.center.y + wr.p.center.y) / 2 - r,
@@ -178,9 +202,9 @@ export function designToConfig(design: RobotDesign): DesignReport {
   const idleDrive = [motorL, motorR].filter((m) => !m.port).map((m) => m.uid);
   if (idleDrive.length) errors.push({ key: "e_drivePort", uids: idleDrive });
 
-  // ---- Arms: other motors turn whatever hangs on their output ----
+  // ---- Arms: auxiliary motors + geared outputs ----
   const armOf = new Map<number, number>();
-  const armMotors: { motor: Measured; parts: Measured[] }[] = [];
+  const armMotors: { motor: Measured; parts: Measured[]; gearRatio: number; gearEfficiency: number }[] = [];
   for (const m of parts) {
     if (m.role !== "motor" || m === motorL || m === motorR) continue;
     const carried = (conn.rotorParts.get(m.uid) ?? [])
@@ -188,26 +212,101 @@ export function designToConfig(design: RobotDesign): DesignReport {
       .filter((p): p is Measured => !!p && !drive.has(p.uid) && !armOf.has(p.uid) && p !== motorL && p !== motorR);
     if (!carried.length) continue;
     for (const p of carried) armOf.set(p.uid, armMotors.length);
-    armMotors.push({ motor: m, parts: carried });
+    const ratioInfo = conn.gearRatios?.get(m.uid) ?? { ratio: 1, efficiency: 1 };
+    armMotors.push({ motor: m, parts: carried, gearRatio: ratioInfo.ratio, gearEfficiency: ratioInfo.efficiency });
   }
-  const extraWheels = wheels.filter((w) => !drive.has(w.p.uid));
-  if (extraWheels.length) warnings.push({ key: "w_extraWheels", uids: extraWheels.map((w) => w.p.uid) });
 
-  // ---- Mass and center of mass ----
-  // The arms are bodies of their own; the chassis carries the rest.
-  const com = new THREE.Vector3();
-  let bodyMass = 0;
-  for (const p of parts) {
-    if (armOf.has(p.uid)) continue;
-    com.addScaledVector(p.center, p.mass);
-    bodyMass += p.mass;
+  // ---- Passive hinged subassemblies (gravity hooks, flaps, unpowered linkages) ----
+  const passiveOf = new Map<number, number>();
+  const passiveHinges: PassiveHingeDef[] = [];
+  for (const ph of conn.passiveHinges ?? []) {
+    const carried = ph.parts
+      .map((uid) => parts.find((p) => p.uid === uid))
+      .filter((p): p is Measured => !!p && !drive.has(p.uid) && !armOf.has(p.uid) && !passiveOf.has(p.uid));
+    if (!carried.length) continue;
+    const idx = passiveHinges.length;
+    for (const p of carried) passiveOf.set(p.uid, idx);
+    const solid = carried.filter((p) => p.cat !== "pins");
+    const totalPassiveMass = carried.reduce((s, p) => s + p.mass, 0);
+    const vol = (p: Measured) => {
+      const s = p.local.getSize(new THREE.Vector3());
+      return s.x * s.y * s.z;
+    };
+    const volSum = solid.reduce((s, p) => s + vol(p), 0) || 1;
+    passiveHinges.push({
+      id: `passive_${idx}`,
+      anchor: [
+        ph.anchor.x * LDU - origin.x,
+        ph.anchor.y * LDU - origin.y,
+        ph.anchor.z * LDU - origin.z,
+      ],
+      axis: [ph.axis.x, ph.axis.y, ph.axis.z],
+      pinPreset: ph.frictionPin ? "friction_black" : "free_grey",
+      colliders: solid.flatMap((p) => partColliders(p, origin, (totalPassiveMass * vol(p)) / volSum, false)),
+      parts: carried.map((p) => parts.indexOf(p)),
+    });
   }
-  com.divideScalar(bodyMass).sub(origin);
+
+  // ---- Extra wheels (4WD / 6WD driven OR passive floor-rolling idlers!) ----
+  const extraWheelParts = wheels.filter((w) => !drive.has(w.p.uid));
+  const extraWheels: ExtraWheelDef[] = [];
+  for (const ew of extraWheelParts) {
+    if (!ew.axisOk) continue;
+    const c = ew.p.center.clone().sub(origin);
+    const drvMotor = conn.driven.get(ew.p.uid);
+    let side: ExtraWheelDef["side"] = "idler";
+    if (drvMotor === motorL.uid) side = "left";
+    else if (drvMotor === motorR.uid) side = "right";
+    else if (drvMotor !== undefined) side = c.z < 0 ? "left" : "right";
+    extraWheels.push({
+      id: `ew_${ew.p.uid}`,
+      side,
+      x: c.x,
+      z: c.z,
+      radius: ew.radius,
+      width: ew.width,
+      partId: ew.p.part,
+      gearRatio: conn.wheelGearRatio?.get(ew.p.uid) ?? 1,
+    });
+  }
+
+  // ---- Exact 3D Steiner Mass & Compound Inertia Tensor ----
+  const massElements: MassElement[] = [];
+  for (const p of parts) {
+    if (armOf.has(p.uid) || passiveOf.has(p.uid)) continue;
+    const relCenter = p.center.clone().sub(origin);
+    const size = p.local.getSize(new THREE.Vector3());
+    if (p.role === "wheel") {
+      massElements.push({
+        mass: p.mass,
+        center: relCenter,
+        rotation: p.q.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2)),
+        shape: { kind: "cylinder", radius: size.x / 2, height: size.z },
+      });
+    } else if (p.role === "caster") {
+      massElements.push({
+        mass: p.mass,
+        center: relCenter,
+        shape: { kind: "ball", radius: Math.max(0.008, Math.min(size.x, size.y, size.z) / 2) },
+      });
+    } else {
+      massElements.push({
+        mass: p.mass,
+        center: relCenter,
+        rotation: p.q,
+        shape: { kind: "box", size: [size.x, size.y, size.z] },
+      });
+    }
+  }
+  const compound = computeCompoundInertia(massElements);
+  const com = new THREE.Vector3(compound.com.x, compound.com.y, compound.com.z);
+  const bodyMass = compound.mass;
   if (Math.abs(com.z) > 0.012) warnings.push({ key: "w_comSide", args: { mm: Math.round(com.z * 1000) } });
 
-  // ---- Caster ----
-  let caster: { x: number; radius: number };
+  // ---- Casters (supports 1 or more steel caster balls!) ----
+  let caster: { x: number; z: number; radius: number };
   let casterDrag = DEFAULT_ROBOT.casterDrag;
+  const extraCasters: ExtraCasterDef[] = [];
   const balls = parts
     .filter((p) => p.role === "caster" && PartLibrary.part(p.part).ball)
     .map((p) => {
@@ -216,40 +315,48 @@ export function designToConfig(design: RobotDesign): DesignReport {
       return { p, c, radius: br * LDU };
     })
     .sort((a, b) => Math.abs(b.c.x) - Math.abs(a.c.x));
+
   if (balls.length) {
     const b = balls[0];
-    caster = { x: b.c.x, radius: b.radius };
+    caster = { x: b.c.x, z: b.c.z, radius: b.radius };
     const gap = b.c.y - b.radius;
-    if (Math.abs(gap) > 0.003) warnings.push({ key: gap > 0 ? "w_casterHigh" : "w_casterLow", args: { mm: Math.abs(gap * 1000).toFixed(0) }, uids: [b.p.uid] });
+    if (Math.abs(gap) > 0.003) {
+      warnings.push({ key: gap > 0 ? "w_casterHigh" : "w_casterLow", args: { mm: Math.abs(gap * 1000).toFixed(0) }, uids: [b.p.uid] });
+    }
+    for (let i = 1; i < balls.length; i++) {
+      extraCasters.push({ x: balls[i].c.x, z: balls[i].c.z, radius: balls[i].radius, drag: DEFAULT_ROBOT.casterDrag });
+    }
+  } else if (extraWheels.some((ew) => Math.abs(ew.x) > 0.025)) {
+    // A 4WD/6WD robot with extra wheels off the primary axle does not need a caster ball!
+    const far = extraWheels.reduce((best, ew) => (Math.abs(ew.x) > Math.abs(best.x) ? ew : best), extraWheels[0]);
+    caster = { x: far.x, z: 0, radius: 0.004 };
+    casterDrag = 0.01;
   } else {
-    // No ball: the robot drags its lowest end along the floor.
     const back = com.x < 0;
     let x = 0;
     for (const p of parts) {
       if (drive.has(p.uid)) continue;
       x = back ? Math.min(x, p.aabb.min.x - origin.x) : Math.max(x, p.aabb.max.x - origin.x);
     }
-    caster = { x: x + (back ? 0.006 : -0.006), radius: 0.005 };
+    caster = { x: x + (back ? 0.006 : -0.006), z: 0, radius: 0.005 };
     casterDrag = 0.35;
     warnings.push({ key: "w_noCaster" });
   }
   if (Math.abs(caster.x) < 0.02) {
     errors.push({ key: "e_casterOnAxle" });
-  } else if (com.x / caster.x < -0.02 || com.x / caster.x > 1.02) {
+  } else if (!extraWheels.length && (com.x / caster.x < -0.02 || com.x / caster.x > 1.02)) {
     warnings.push({ key: "w_tips" });
   }
 
-  // ---- Colliders: a box per part (wheels and the caster ball don't touch the floor collider) ----
+  // ---- Colliders: multi-box voxel decomposition for hollow frames & L-beams, exact per-part materials ----
   const attachments: AttachmentDef[] = [];
-  const DEG = 180 / Math.PI;
   const floorParts: number[] = [];
   for (const p of parts) {
-    if (drive.has(p.uid) || p.cat === "pins" || armOf.has(p.uid)) continue;
+    if (drive.has(p.uid) || p.cat === "pins" || armOf.has(p.uid) || passiveOf.has(p.uid)) continue;
     const rolling = p.role === "caster" || p.role === "wheel";
-    const size = p.local.getSize(new THREE.Vector3());
     if (p.role === "wheel") {
-      const wheelExtra = extraWheels.find((w) => w.p.uid === p.uid)!;
-      if (wheelExtra.axisOk) {
+      const wheelExtra = extraWheelParts.find((w) => w.p.uid === p.uid);
+      if (wheelExtra?.axisOk) {
         attachments.push({
           id: `p${p.uid}`,
           shape: { kind: "cylinder", radius: wheelExtra.radius, height: wheelExtra.width },
@@ -257,38 +364,19 @@ export function designToConfig(design: RobotDesign): DesignReport {
           rotation: [90, 0, 0],
           mass: 0,
           color: 0,
+          material: materialForPart(p.part, p.cat, p.role),
           rolling: true,
         });
         continue;
       }
     }
-    if (isAxisAligned(p.q)) {
-      const box = p.aabb.clone().translate(origin.clone().negate());
-      if (!rolling && box.min.y < FLOOR_GAP) {
-        if (box.min.y < -0.0005 || box.max.y - box.min.y > 0.004) floorParts.push(p.uid);
-        box.min.y = FLOOR_GAP;
-        if (box.max.y - box.min.y < 0.001) continue;
-      }
-      const s = box.getSize(new THREE.Vector3());
-      const c = box.getCenter(new THREE.Vector3());
-      attachments.push({ id: `p${p.uid}`, shape: { kind: "box", size: [s.x, s.y, s.z] }, offset: [c.x, c.y, c.z], mass: 0, color: 0, rolling });
-    } else {
-      if (!rolling && p.aabb.min.y - origin.y < FLOOR_GAP) floorParts.push(p.uid);
-      const e = new THREE.Euler().setFromQuaternion(p.q, "XYZ");
-      attachments.push({
-        id: `p${p.uid}`,
-        shape: { kind: "box", size: [size.x, size.y, size.z] },
-        offset: p.center.clone().sub(origin).toArray() as [number, number, number],
-        rotation: [e.x * DEG, e.y * DEG, e.z * DEG],
-        mass: 0,
-        color: 0,
-        rolling,
-      });
-    }
+    if (!rolling && p.aabb.min.y - origin.y < FLOOR_WARN_GAP) floorParts.push(p.uid);
+    const cols = partColliders(p, origin, 0, rolling);
+    attachments.push(...cols);
   }
   if (floorParts.length) warnings.push({ key: "w_floor", uids: floorParts });
 
-  // ---- Overall size (for rotational inertia) ----
+  // ---- Overall size & frames ----
   const body = new THREE.Box3();
   for (const p of parts) if (!drive.has(p.uid)) body.union(p.aabb);
   body.translate(origin.clone().negate());
@@ -298,7 +386,7 @@ export function designToConfig(design: RobotDesign): DesignReport {
   const toRobot = new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z);
 
   // ---- Arms and ports ----
-  const arms: ArmDef[] = armMotors.map(({ motor, parts: carried }) => {
+  const arms: ArmDef[] = armMotors.map(({ motor, parts: carried, gearRatio, gearEfficiency }) => {
     const out = motorOutput(motor, origin);
     const armMass = carried.reduce((s, p) => s + p.mass, 0);
     const solid = carried.filter((p) => p.cat !== "pins");
@@ -312,15 +400,16 @@ export function designToConfig(design: RobotDesign): DesignReport {
       motor: motorSize(motor.part),
       anchor: out.at,
       axis: out.axis,
-      colliders: solid.map((p) => ({ ...partCollider(p, origin), mass: (armMass * vol(p)) / volSum })),
+      gearRatio,
+      gearEfficiency,
+      colliders: solid.flatMap((p) => partColliders(p, origin, (armMass * vol(p)) / volSum, false)),
       parts: carried.map((p) => parts.indexOf(p)),
     };
   });
+
   const ports: Partial<Record<Port, PortDevice>> = {};
   for (const [side, m] of [["left", motorL], ["right", motorR]] as const) {
     if (!m.port) continue;
-    // A motor turns clockwise (seen from its output) for positive speeds; the left
-    // motor faces the other way, so on it "forward" is negative, as on a real robot.
     const sign = motorOutput(m, origin).axis[2] < 0 ? 1 : -1;
     ports[m.port] = { type: "motor", motor: motorSize(m.part), drive: side, sign };
   }
@@ -332,22 +421,38 @@ export function designToConfig(design: RobotDesign): DesignReport {
     if (p.port) ports[p.port] = { type: "sensor", kind: SENSOR_FACES[p.part].kind, sensor: i };
   });
 
+  const tireSpec = tireSpecForPart(wl.p.part, 2 * r);
+  const driveRatioL = conn.wheelGearRatio?.get(wl.p.uid) ?? 1;
+  const driveRatioR = conn.wheelGearRatio?.get(wr.p.uid) ?? 1;
+
   const config: RobotConfig = {
     ...DEFAULT_ROBOT,
     wheelDiameter: 2 * r,
     wheelWidth: (wl.width + wr.width) / 2,
+    wheelPartId: wl.p.part,
     axleTrack: track,
     bodyLength: L,
     bodyWidth: W,
     bodyHeight: Math.max(0.01, body.max.y - Math.max(0, body.min.y)),
     bodyFrontOffset: all.max.x - origin.x,
-    clearance: Math.max(FLOOR_GAP, body.min.y),
+    clearance: Math.max(0.001, body.min.y),
     mass: bodyMass,
-    centerOfMass: { x: com.x, y: Math.max(0.01, com.y) },
+    centerOfMass: { x: com.x, y: Math.max(0.01, com.y), z: com.z },
     caster,
     casterDrag,
+    extraWheels: extraWheels.length ? extraWheels : undefined,
+    extraCasters: extraCasters.length ? extraCasters : undefined,
+    driveGearRatio: { left: driveRatioL, right: driveRatioR },
+    suspension: {
+      travel: DEFAULT_ROBOT.suspension.travel,
+      stiffness: tireSpec.radialStiffness,
+      damping: tireSpec.radialDamping,
+    },
+    tireGrip: tireSpec.peakGrip,
     attachments,
     inertiaBox: [L, W, H],
+    principalInertia: [compound.principalInertia.x, compound.principalInertia.y, compound.principalInertia.z],
+    principalFrame: [compound.principalFrame.x, compound.principalFrame.y, compound.principalFrame.z, compound.principalFrame.w],
     custom: {
       parts: parts.map((p) => ({
         part: p.part,
@@ -357,11 +462,106 @@ export function designToConfig(design: RobotDesign): DesignReport {
       wheels: { left: parts.indexOf(wl.p), right: parts.indexOf(wr.p) },
       sensors: sensorMounts(parts, toRobot),
       arms,
+      passiveHinges: passiveHinges.length ? passiveHinges : undefined,
       ports,
       hub: hasHub,
     },
   };
   return { config: errors.length ? null : config, errors, warnings, stats };
+}
+
+/**
+ * Generates accurate collider(s) for a LEGO part:
+ * - For hollow frames, L-beams, bent beams & triangles: decomposes loaded PartVoxels into
+ *   sub-boxes so holes & inner corners stay physically open!
+ * - For convex/solid parts: single oriented box with exact physical material.
+ */
+function partColliders(p: Measured, origin: THREE.Vector3, totalMass: number, rolling: boolean): AttachmentDef[] {
+  const mat = materialForPart(p.part, p.cat, p.role);
+  const vox = HOLLOW_PARTS.has(p.part) ? PartLibrary.voxels(p.part) : null;
+  if (vox && vox.b.length >= 12) {
+    const subBoxes = voxelSubBoxes(vox);
+    if (subBoxes.length > 1 && subBoxes.length <= 20) {
+      const DEG = 180 / Math.PI;
+      const e = new THREE.Euler().setFromQuaternion(p.q, "XYZ");
+      const rot: [number, number, number] = [e.x * DEG, e.y * DEG, e.z * DEG];
+      const volSum = subBoxes.reduce((s, b) => s + b.size[0] * b.size[1] * b.size[2], 0) || 1;
+      return subBoxes.map((b, idx) => {
+        const worldCenter = new THREE.Vector3(...b.center).applyMatrix4(p.m).sub(origin);
+        const subVol = b.size[0] * b.size[1] * b.size[2];
+        return {
+          id: `p${p.uid}_${idx}`,
+          shape: { kind: "box", size: b.size },
+          offset: [worldCenter.x, worldCenter.y, worldCenter.z],
+          rotation: rot,
+          mass: totalMass > 0 ? (totalMass * subVol) / volSum : 0,
+          color: 0,
+          material: mat,
+          rolling,
+        };
+      });
+    }
+  }
+  return [singleBoxCollider(p, origin, totalMass, rolling, mat)];
+}
+
+/** Convert baked LDraw PartVoxels into local-frame sub-boxes (meters, Y-up, Z-flipped). */
+function voxelSubBoxes(vox: PartVoxels): { center: [number, number, number]; size: [number, number, number] }[] {
+  const out: { center: [number, number, number]; size: [number, number, number] }[] = [];
+  const { v, o, b } = vox;
+  for (let i = 0; i < b.length; i += 6) {
+    const x0 = (o[0] + b[i] * v) * LDU;
+    const x1 = (o[0] + b[i + 3] * v) * LDU;
+    // LDraw Y and Z invert in local frame
+    const y0 = -(o[1] + b[i + 4] * v) * LDU;
+    const y1 = -(o[1] + b[i + 1] * v) * LDU;
+    const z0 = -(o[2] + b[i + 5] * v) * LDU;
+    const z1 = -(o[2] + b[i + 2] * v) * LDU;
+    const sx = Math.max(0.001, x1 - x0);
+    const sy = Math.max(0.001, y1 - y0);
+    const sz = Math.max(0.001, z1 - z0);
+    out.push({
+      center: [(x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5],
+      size: [sx, sy, sz],
+    });
+  }
+  return out;
+}
+
+function singleBoxCollider(
+  p: Measured,
+  origin: THREE.Vector3,
+  mass: number,
+  rolling: boolean,
+  material: AttachmentDef["material"],
+): AttachmentDef {
+  const DEG = 180 / Math.PI;
+  if (isAxisAligned(p.q)) {
+    const box = p.aabb.clone().translate(origin.clone().negate());
+    const s = box.getSize(new THREE.Vector3());
+    const c = box.getCenter(new THREE.Vector3());
+    return {
+      id: `p${p.uid}`,
+      shape: { kind: "box", size: [Math.max(0.001, s.x), Math.max(0.001, s.y), Math.max(0.001, s.z)] },
+      offset: [c.x, c.y, c.z],
+      mass,
+      color: 0,
+      material,
+      rolling,
+    };
+  }
+  const size = p.local.getSize(new THREE.Vector3());
+  const e = new THREE.Euler().setFromQuaternion(p.q, "XYZ");
+  return {
+    id: `p${p.uid}`,
+    shape: { kind: "box", size: [size.x, size.y, size.z] },
+    offset: p.center.clone().sub(origin).toArray() as [number, number, number],
+    rotation: [e.x * DEG, e.y * DEG, e.z * DEG],
+    mass,
+    color: 0,
+    material,
+    rolling,
+  };
 }
 
 /** True when the rotation only swaps/flips axes (multiples of 90°). */
@@ -374,11 +574,6 @@ function isAxisAligned(q: THREE.Quaternion) {
   return true;
 }
 
-/**
- * Where each sensor looks from, in LDraw units and axes of the part: the colour and
- * distance sensors look out of their front face (+Z in LDraw, the cable leaves at
- * the back); the force sensor's button sticks out at -Z.
- */
 const SENSOR_FACES: Record<string, { kind: SensorKind; at: [number, number, number]; dir: [number, number, number] }> = {
   "37308": { kind: "color", at: [0, 0, 10], dir: [0, 0, 1] },
   "37316": { kind: "distance", at: [0, 0, 10], dir: [0, 0, 1] },
@@ -391,7 +586,6 @@ function sensorMounts(parts: Measured[], toRobot: THREE.Matrix4): SensorMount[] 
     const face = SENSOR_FACES[p.part];
     if (!face) continue;
     const m = toRobot.clone().multiply(p.m);
-    // LDraw → our axes: y and z flip.
     const at = new THREE.Vector3(face.at[0] * LDU, -face.at[1] * LDU, -face.at[2] * LDU).applyMatrix4(m);
     const dir = new THREE.Vector3(face.dir[0], -face.dir[1], -face.dir[2]).transformDirection(m);
     const r = (v: number) => Math.round(v * 1e5) / 1e5;
@@ -404,11 +598,6 @@ function motorSize(part: string): MotorSize {
   return part === "54696p01" ? "medium" : part === "68488" ? "small" : "large";
 }
 
-/**
- * A motor's output axle, robot frame: a point on it and the axis of its positive
- * turn. SPIKE motors turn clockwise for positive speeds when you look at the
- * output, i.e. about the axis pointing *into* the motor.
- */
 function motorOutput(m: Measured, origin: THREE.Vector3): { at: [number, number, number]; axis: [number, number, number] } {
   const c = localConns(m.part).find((x) => x.rotor && x.kind === "a") ?? localConns(m.part).find((x) => x.rotor);
   if (!c) return { at: m.center.clone().sub(origin).toArray() as [number, number, number], axis: [0, 0, 1] };
@@ -416,31 +605,9 @@ function motorOutput(m: Measured, origin: THREE.Vector3): { at: [number, number,
   const b = c.b.clone().multiplyScalar(LDU).applyMatrix4(m.m);
   const mid = a.clone().add(b).multiplyScalar(0.5);
   const dir = b.clone().sub(a).normalize();
-  // Outward: from the motor body toward its output.
   const out = mid.clone().sub(m.center).dot(dir) >= 0 ? dir : dir.clone().negate();
   const axis = out.negate();
   const r = (v: number) => Math.round(v * 1e5) / 1e5;
   const at = mid.sub(origin);
   return { at: [r(at.x), r(at.y), r(at.z)], axis: [r(axis.x), r(axis.y), r(axis.z)] };
-}
-
-/** One box per part, robot frame (an arm part: no trimming at the floor). */
-function partCollider(p: Measured, origin: THREE.Vector3): AttachmentDef {
-  const DEG = 180 / Math.PI;
-  if (isAxisAligned(p.q)) {
-    const box = p.aabb.clone().translate(origin.clone().negate());
-    const s = box.getSize(new THREE.Vector3());
-    const c = box.getCenter(new THREE.Vector3());
-    return { id: `p${p.uid}`, shape: { kind: "box", size: [s.x, s.y, s.z] }, offset: [c.x, c.y, c.z], mass: 0, color: 0 };
-  }
-  const size = p.local.getSize(new THREE.Vector3());
-  const e = new THREE.Euler().setFromQuaternion(p.q, "XYZ");
-  return {
-    id: `p${p.uid}`,
-    shape: { kind: "box", size: [size.x, size.y, size.z] },
-    offset: p.center.clone().sub(origin).toArray() as [number, number, number],
-    rotation: [e.x * DEG, e.y * DEG, e.z * DEG],
-    mass: 0,
-    color: 0,
-  };
 }

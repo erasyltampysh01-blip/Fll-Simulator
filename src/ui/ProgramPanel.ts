@@ -116,14 +116,26 @@ const REFERENCE: [string, string, string][] = [
   ["time() · print(...)", "время с запуска, мс · вывод", "уақыт, мс · шығару"],
 ];
 
-interface Stored {
+export interface HubProgramStore {
   current: number;
   slots: string[];
+}
+
+export interface BatchTestReport {
+  runs: number;
+  finished: number;
+  avgTime: number;
+  spreadMm: number;
+  spreadYaw: number;
+  minScore?: number;
+  maxScore?: number;
+  avgScore?: number;
 }
 
 export interface ProgramPanelActions {
   onRun(code: string): void;
   onStop(): void;
+  onBatchTest?: (code: string, runs: number) => Promise<BatchTestReport>;
 }
 
 /** Side panel on the field: the hub (ports, program slots), the code, run/stop and output. */
@@ -136,7 +148,9 @@ export class ProgramPanel {
   private portsEl!: HTMLElement;
   private runBtn!: HTMLButtonElement;
   private stopBtn!: HTMLButtonElement;
-  private store: Stored;
+  private batchBtn!: HTMLButtonElement;
+  private store: HubProgramStore;
+  private batchRunning = false;
   private lastLogLen = -1;
   private lastLog: unknown = null;
   private lastPorts = 0;
@@ -163,6 +177,26 @@ export class ProgramPanel {
   setVisible(on: boolean) {
     this.visible = on;
     this.root.classList.toggle("hidden", !on);
+  }
+
+  /** Export all hub slots for project save. */
+  exportStore(): HubProgramStore {
+    return { current: this.store.current, slots: [...this.store.slots] };
+  }
+
+  /** Restore hub slots from a project or .hub.json file. */
+  importStore(next: HubProgramStore) {
+    const slots = Array.from({ length: SLOTS }, (_, i) => String(next.slots?.[i] ?? ""));
+    this.store = { current: Math.min(SLOTS - 1, Math.max(0, Number(next.current) || 0)), slots };
+    this.save();
+    this.render();
+  }
+
+  /** Load a single .js file into the active slot. */
+  importCode(code: string) {
+    this.store.slots[this.store.current] = code;
+    this.save();
+    this.render();
   }
 
   private get source() {
@@ -195,6 +229,9 @@ export class ProgramPanel {
           <option value="">${t("pg_examples")}…</option>
           ${EXAMPLES.map((e, i) => `<option value="${i}">${t(e.key)}</option>`).join("")}
         </select>
+        <button class="panel-x" data-prog-act="import" title="${t("pg_import")}" aria-label="${t("pg_import")}">${icon("open")}</button>
+        <button class="panel-x" data-prog-act="export" title="${t("pg_export")}" aria-label="${t("pg_export")}">${icon("save")}</button>
+        <input type="file" data-prog-file accept=".js,.ts,.txt,.json,.hub.json" hidden>
         <button class="panel-x" data-panel-close="program" title="${t("ui_close")} (2)" aria-label="${t("ui_close")}">${icon("close")}</button>
       </div>
       <div class="prog-ports" title="${t("pg_portsTip")}"></div>
@@ -205,6 +242,7 @@ export class ProgramPanel {
       <div class="prog-bar">
         <button class="prog-run">${icon("play")}<span>${t("pg_run")}</span><kbd>Ctrl+Enter</kbd></button>
         <button class="prog-stop ed-btn" data-tip="${t("pg_stop")} (Esc)" aria-label="${t("pg_stop")}">${icon("stop")}</button>
+        <button class="prog-batch ed-btn" data-tip="${t("pg_batchTip")}" ${this.batchRunning ? "disabled" : ""}>${icon("batch")}<span>${this.batchRunning ? t("pg_batchRunning") : t("pg_batch")}</span></button>
         <span class="prog-status"></span>
       </div>
       <div class="prog-log" aria-live="polite"></div>
@@ -222,6 +260,7 @@ export class ProgramPanel {
     this.portsEl = this.root.querySelector(".prog-ports")!;
     this.runBtn = this.root.querySelector(".prog-run")!;
     this.stopBtn = this.root.querySelector(".prog-stop")!;
+    this.batchBtn = this.root.querySelector(".prog-batch")!;
     this.code.value = this.source;
     this.code.scrollTop = scroll;
     this.updateGutter();
@@ -236,6 +275,35 @@ export class ProgramPanel {
     this.code.addEventListener("keydown", (e) => this.onKey(e));
     this.runBtn.addEventListener("click", () => this.run());
     this.stopBtn.addEventListener("click", () => this.actions.onStop());
+    this.batchBtn.addEventListener("click", () => void this.runBatch());
+    const progFile = this.root.querySelector<HTMLInputElement>("[data-prog-file]")!;
+    this.root.querySelector('[data-prog-act="import"]')!.addEventListener("click", () => progFile.click());
+    progFile.addEventListener("change", async () => {
+      const f = progFile.files?.[0];
+      progFile.value = "";
+      if (!f) return;
+      const text = await f.text();
+      if (f.name.endsWith(".json")) {
+        try {
+          const parsed = JSON.parse(text) as Partial<HubProgramStore>;
+          if (Array.isArray(parsed.slots)) {
+            this.importStore({ current: parsed.current ?? 0, slots: parsed.slots });
+            return;
+          }
+        } catch {
+          /* fall through to plain text */
+        }
+      }
+      this.importCode(text);
+    });
+    this.root.querySelector('[data-prog-act="export"]')!.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(this.exportStore(), null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `programs.hub.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
     this.root.querySelectorAll<HTMLElement>("[data-slot]").forEach((b) =>
       b.addEventListener("click", () => {
         this.store.current = Number(b.dataset.slot);
@@ -291,6 +359,36 @@ export class ProgramPanel {
 
   run() {
     this.actions.onRun(this.code.value);
+  }
+
+  private async runBatch() {
+    if (this.batchRunning || !this.actions.onBatchTest) return;
+    this.batchRunning = true;
+    this.batchBtn.disabled = true;
+    this.batchBtn.querySelector("span")!.textContent = t("pg_batchRunning");
+    try {
+      const rep = await this.actions.onBatchTest(this.code.value, 5);
+      const scorePart =
+        rep.avgScore !== undefined
+          ? ` · ${rep.minScore}–${rep.maxScore} (ср. ${rep.avgScore.toFixed(0)})`
+          : "";
+      const summary = `${rep.finished}/${rep.runs} OK · ${rep.avgTime.toFixed(2)} s · ±${Math.round(rep.spreadMm)} мм · ±${rep.spreadYaw.toFixed(1)}°${scorePart}`;
+      const div = document.createElement("div");
+      div.className = rep.finished === rep.runs ? "info batch-ok" : "err";
+      div.innerHTML = `<span>5×</span>${escapeHtml(summary)}`;
+      this.logEl.appendChild(div);
+      this.logEl.scrollTop = this.logEl.scrollHeight;
+    } catch (e) {
+      const div = document.createElement("div");
+      div.className = "err";
+      div.innerHTML = `<span>5×</span>${escapeHtml((e as Error).message)}`;
+      this.logEl.appendChild(div);
+    } finally {
+      this.batchRunning = false;
+      this.batchBtn.disabled = false;
+      const span = this.batchBtn.querySelector("span");
+      if (span) span.textContent = t("pg_batch");
+    }
   }
 
   private onKey(e: KeyboardEvent) {
@@ -440,11 +538,11 @@ export class ProgramPanel {
   }
 }
 
-function load(): Stored {
+function load(): HubProgramStore {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const s = JSON.parse(raw) as Stored;
+      const s = JSON.parse(raw) as HubProgramStore;
       if (Array.isArray(s.slots)) {
         const slots = Array.from({ length: SLOTS }, (_, i) => String(s.slots[i] ?? ""));
         return { current: Math.min(SLOTS - 1, Math.max(0, Number(s.current) || 0)), slots };

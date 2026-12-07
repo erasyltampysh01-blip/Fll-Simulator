@@ -36,7 +36,11 @@ export type Check =
   /** A model moved from where it started by at least `min` / at most `max` meters. */
   | { kind: "moved"; model: string; body?: string; min?: number; max?: number }
   /** The robot is in a zone: wholly, or partly. */
-  | { kind: "robotInZone"; zone: string; whole?: boolean };
+  | { kind: "robotInZone"; zone: string; whole?: boolean }
+  /** A body's vertical elevation (y, meters) is within [min, max] (e.g. lifted off the mat). */
+  | { kind: "inHeight"; model: string; body?: string; min?: number; max?: number }
+  /** Two bodies/pieces are physically in contact or within tolerance (m). */
+  | { kind: "touching"; modelA: string; bodyA?: string; modelB: string; bodyB?: string; tolerance?: number };
 
 export interface ScoreItem {
   id: string;
@@ -227,11 +231,12 @@ const BIOGLOW_MAT = { image: "/bioglow.webp", length: (1.143 * 922) / 525, width
 const LAUNCH = 0.4;
 const launchX = BIOGLOW_MAT.length / 2 - LAUNCH / 2;
 /** A spot given as a fraction of the mat picture: 0..1 from the left, 0..1 from the top. */
-const at = (file: string, fx: number, fy: number, rot = 0): DecorDef => ({
+const at = (file: string, fx: number, fy: number, rot = 0, more: Partial<DecorDef> = {}): DecorDef => ({
   file,
   x: (fx - 0.5) * BIOGLOW_MAT.length,
   z: (fy - 0.5) * BIOGLOW_MAT.width,
   rot,
+  ...more,
 });
 
 export const BIOGLOW_SEASON: SeasonDef = {
@@ -240,29 +245,48 @@ export const BIOGLOW_SEASON: SeasonDef = {
   kk: "BIOGLOW",
   mat: BIOGLOW_MAT,
   matchSeconds: 150,
-  precisionTokens: 0,
-  precisionPoints: [0],
+  precisionTokens: 6,
+  precisionPoints: [0, 5, 10, 15, 20, 25, 30],
   homes: {
     left: { id: "homeL", x: -launchX, z: HALF_W - LAUNCH / 2, w: LAUNCH, d: LAUNCH, color: "#f5503b", ru: "База", kk: "База" },
     right: { id: "homeR", x: launchX, z: HALF_W - LAUNCH / 2, w: LAUNCH, d: LAUNCH, color: "#3b6ff5", ru: "База", kk: "База" },
   },
   zones: [],
   models: [],
-  missions: [],
+  missions: [
+    {
+      id: "M03",
+      ru: "Скала (шарнир)",
+      kk: "Жартас (топса)",
+      items: [
+        {
+          id: "flip",
+          ru: "Скала откинута (≥ 45°)",
+          kk: "Жартас ашылған (≥ 45°)",
+          check: { kind: "joint", model: "M03", joint: "rock", min: 45 },
+          points: 20,
+        },
+      ],
+    },
+  ],
   // Where the photos show them (fractions of the mat picture; rot = degrees).
   decor: [
     at("M01", 0.4, 0.91),
     at("M02", 0.32, 0.54),
-    at("M03", 0.05, 0.43),
+    at("M03", 0.05, 0.43, 0, { pieces: { rock: { limits: [0, 178] } } }),
     at("M04", 0.075, 0.17, 90),
     at("M05", 0.19, 0.08),
     at("M06", 0.77, 0.09),
     at("M07", 0.28, 0.1),
     at("M08", 0.39, 0.09),
     at("M09", 0.71, 0.45),
-    at("M10", 0.55, 0.34),
+    // Forest Elder (mission 12), at the right wall.
+    at("M10", 0.955, 0.34),
     at("M11", 0.955, 0.12, 90),
     at("M12", 0.5, 0.46),
     at("M13", 0.65, 0.93),
   ],
 };
+
+/** All built-in seasons available in the simulator. */
+export const SEASONS: SeasonDef[] = [BIOGLOW_SEASON, PRACTICE_SEASON];

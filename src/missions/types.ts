@@ -1,10 +1,10 @@
 import type { MaterialName } from "../physics/materials";
+import type { PinFrictionPreset } from "../physics/partPhysics";
+import type { DetentProfile } from "../physics/Mechanisms";
 
 /**
- * Mission models are plain data. Day 4 adds the real season models in this same
- * format; the builder (MissionModel.ts) turns them into physics + 3D.
- *
- * Units: meters, kilograms, degrees. Model frame: Y up, origin on the mat surface.
+ * Mission models are plain data (meters, kilograms, degrees).
+ * Model frame: Y up, origin on the mat surface.
  */
 
 export type Vec3 = [number, number, number];
@@ -40,6 +40,8 @@ export interface BodyDef {
   /** How quickly free motion dies out (air, rolling resistance). Default small. */
   linearDamping?: number;
   angularDamping?: number;
+  /** Optional Dual Lock breakaway force threshold (N) for fixed bases. */
+  dualLockForceN?: number;
 }
 
 interface JointBase {
@@ -57,6 +59,10 @@ interface JointBase {
    * ~1 = a typical LEGO pin, ~10 = stiff.
    */
   friction?: number;
+  /** Explicit LEGO pin Coulomb–Stribeck friction preset. */
+  pinPreset?: PinFrictionPreset;
+  /** Optional cam detent, snap stops, toggle, or one-way ratchet profile. */
+  detent?: DetentProfile;
   /** Pulls back to `target` (rubber band / spring). */
   spring?: { target: number; stiffness: number; damping: number };
 }
@@ -71,9 +77,38 @@ export interface PrismaticJointDef extends JointBase {
   kind: "prismatic";
   /** Meters, relative to the starting pose. */
   limits?: [number, number];
+  /** Rail guide length (m) for physical drawer-binding / self-locking on off-center pushes. */
+  guideLengthM?: number;
+  /** Rail friction coefficient mu_rail (default 0.30). */
+  railMu?: number;
 }
 
-export type JointDef = RevoluteJointDef | PrismaticJointDef;
+export interface SphericalJointDef {
+  id: string;
+  kind: "spherical";
+  a: string;
+  b: string;
+  anchor: Vec3;
+}
+
+export type JointDef = RevoluteJointDef | PrismaticJointDef | SphericalJointDef;
+
+export interface RubberBandDef {
+  id: string;
+  bodyA: string;
+  localAnchorA: Vec3;
+  bodyB: string;
+  localAnchorB: Vec3;
+  /** Unstretched rest length, m. Pulls only when stretched beyond restLengthM. */
+  restLengthM: number;
+  /** Linear Hookean stiffness k1, N/m. */
+  stiffnessNPerM: number;
+  /** Nonlinear hyperelastic cubic stiffness k3, N/m^3. */
+  nonlinearK3?: number;
+  /** Hysteresis damping c, N·s/m. */
+  dampingNsPerM?: number;
+  color?: number;
+}
 
 export interface ModelDef {
   id: string;
@@ -84,4 +119,6 @@ export interface ModelDef {
   rotationY?: number;
   bodies: BodyDef[];
   joints?: JointDef[];
+  /** Physical rubber bands spanning bodies of this mission model. */
+  rubberBands?: RubberBandDef[];
 }

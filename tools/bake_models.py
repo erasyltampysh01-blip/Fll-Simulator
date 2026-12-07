@@ -9,23 +9,34 @@ packs the geometry of every part, used for parts the LDraw zips lack. Every mode
 into one mesh per colour (positions in LDU, LDraw axes, quantised to int16).
 
 .bin layout (little endian):
-    uint32 headerBytes, header JSON (utf-8, padded to 4 bytes),
-    then per group: int16 positions (xyz, units of header.q LDU, from header.origin),
-    padded to 4 bytes, then uint32 indices;
-    then the physics: one convex hull per part, its vertices as int16 xyz like
-    the positions (header.hulls = vertex count of each), padded to 4 bytes.
+    uint32 headerBytes, header JSON (utf-8, padded to 4 bytes), then per piece
+    (header.pieces, "base" first): per colour group int16 positions (xyz, units
+    of header.q LDU, from header.origin), padded to 4 bytes, then uint32
+    indices; then the piece's physics: its convex hulls, vertices as int16 xyz
+    like the positions (piece.hulls = vertex count of each), padded to 4 bytes.
+    header.joints: the hinges between pieces (anchor, axis; LDraw axes, LDU).
+
+A model's moving pieces come from tools/models_rig.json (see model_rig.py);
+without a rig the whole model is one piece. Flags: -v lists the hinges between
+the model's rigid clusters, --clusters bakes every cluster as its own piece
+(look at them with the field's ?pieces URL).
 """
 import json
+import math
+import re
 import struct
 import sys
 import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bake_parts import Baker, Library, MAIN, IDENTITY, apply  # noqa: E402
+from bake_parts import Baker, Library, MAIN, IDENTITY, apply, det, mul  # noqa: E402
+from model_rig import Part, hinges, rig  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "models"
+# Which submodels of each model move on their own (see tools/model_tree.py).
+RIG = Path(__file__).resolve().parent / "models_rig.json"
 
 
 # Technic pins sit hidden inside beams but have the most detailed geometry: left out.
@@ -219,16 +230,8 @@ def part_pieces(tris):
     return out
 
 
-def pack(name, tris, colours, hulls=()):
-    lo = [float("inf")] * 3
-    hi = [float("-inf")] * 3
-    for triangles in tris.values():
-        for tri in triangles:
-            for p in tri:
-                for a in range(3):
-                    lo[a] = min(lo[a], p[a])
-                    hi[a] = max(hi[a], p[a])
-    q = max(max(hi[a] - lo[a] for a in range(3)) / 65000, 0.05)
+def _mesh(tris, colours, lo, q):
+    """One piece's mesh: per colour, int16 positions + uint32 indices."""
     blobs = []
     groups = []
     for code, triangles in sorted(tris.items()):
@@ -253,11 +256,36 @@ def pack(name, tris, colours, hulls=()):
         idx = struct.pack("<%dI" % len(indices), *indices)
         groups.append({**colour_of(MAIN_GREY if code == MAIN else code, colours), "vertices": len(positions), "indices": len(indices)})
         blobs += [pos, idx]
-    keys = [int(round((p[a] - lo[a]) / q)) - 32500 for hull in hulls for p in hull for a in range(3)]
-    hb_ = struct.pack("<%dh" % len(keys), *keys)
-    blobs.append(hb_ + b"\0" * ((4 - len(hb_) % 4) % 4))
-    header = {"name": name, "box": [lo, hi], "origin": [lo[a] + 32500 * q for a in range(3)], "q": q, "groups": groups,
-              "hulls": [len(h) for h in hulls]}
+    return groups, blobs
+
+
+def pack(name, pieces, colours, joints=()):
+    """
+    pieces: [(piece name, {colour: triangles}, hulls)]. The header lists them in
+    order, each with its colour groups and hull sizes; the blobs follow piece by
+    piece (its meshes, then its hull points). All share one quantisation.
+    """
+    lo = [float("inf")] * 3
+    hi = [float("-inf")] * 3
+    for _, tris, _ in pieces:
+        for triangles in tris.values():
+            for tri in triangles:
+                for p in tri:
+                    for a in range(3):
+                        lo[a] = min(lo[a], p[a])
+                        hi[a] = max(hi[a], p[a])
+    q = max(max(hi[a] - lo[a] for a in range(3)) / 65000, 0.05)
+    blobs = []
+    head = []
+    for pname, tris, hulls in pieces:
+        groups, b = _mesh(tris, colours, lo, q)
+        blobs += b
+        keys = [int(round((p[a] - lo[a]) / q)) - 32500 for hull in hulls for p in hull for a in range(3)]
+        hb_ = struct.pack("<%dh" % len(keys), *keys)
+        blobs.append(hb_ + b"\0" * ((4 - len(hb_) % 4) % 4))
+        head.append({"name": pname, "groups": groups, "hulls": [len(h) for h in hulls]})
+    header = {"name": name, "box": [lo, hi], "origin": [lo[a] + 32500 * q for a in range(3)], "q": q,
+              "pieces": head, "joints": list(joints)}
     hb = json.dumps(header, separators=(",", ":")).encode()
     hb += b" " * ((4 - len(hb) % 4) % 4)
     return struct.pack("<I", len(hb)) + hb + b"".join(blobs), header
@@ -265,71 +293,158 @@ def pack(name, tris, colours, hulls=()):
 
 MAIN_GREY = 71
 
+# A part is "male" (its axle-shaped surface is an axle, not an axle hole) when
+# LDraw calls it a Technic pin or axle.
+MALE_DESC = re.compile(r"^0\s+~?(technic\s+)?(axle|pin)\b(?!.*(connector|joiner|hub|hole|hose))", re.I)
+
+
+def is_male(lines):
+    for raw in lines[:3]:
+        if raw.startswith("0"):
+            return bool(MALE_DESC.match(raw.strip()))
+    return False
+
 
 def main():
-    if len(sys.argv) < 3:
+    """
+    -v: print every hinge between the model's rigid clusters (with a part path
+    in each), --clusters: bake every cluster as its own piece (to look at them).
+    """
+    flags = {a for a in sys.argv[1:] if a.startswith("-")}
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if len(args) < 2:
         print(__doc__)
         sys.exit(1)
-    folder = Path(sys.argv[1])
-    lib = Library(sys.argv[2:])
+    folder = Path(args[0])
+    lib = Library(args[1:])
     colours = lib.colours()
+    rigs = json.loads(RIG.read_text(encoding="utf-8")) if RIG.exists() else {}
     OUT.mkdir(parents=True, exist_ok=True)
-    index = {}
+    index_path = OUT / "models.json"
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
     total = 0
     pieces_cache = {}
+    conns_cache = {}
     for io in sorted(folder.glob("*.io")):
         z = zipfile.ZipFile(io)
         files, order = split_files(z.read("model.ldr").decode("utf-8", errors="replace"))
         extra = split_files(z.read("model2.ldr").decode("utf-8", errors="replace"))[0] if "model2.ldr" in z.namelist() else {}
-        baker = Baker(Overlay(files, lib, extra))
+        overlay = Overlay(files, lib, extra)
+        name = io.stem
+        spec = rigs.get(name, {})
         missing = set()
-        orig_walk = baker.walk
 
-        def walk(ref, m, colour, invert, depth, record=True, _w=orig_walk, _miss=missing):
-            try:
-                _w(ref, m, colour, invert, depth, record)
-            except FileNotFoundError as e:
-                _miss.add(str(e))
+        def part_conns(ref):
+            # A part's pins, axles, holes and studs in its own axes (also for the
+            # pins left out of the picture).
+            if ref not in conns_cache:
+                b = Baker(lib)
+                b.tris, b.edges, b.conns = {}, [], []
+                try:
+                    lines = lib.read(ref)
+                    b.walk(ref, IDENTITY, MAIN, False, 0, True)
+                    male = is_male(lines)
+                except FileNotFoundError:
+                    male = False
+                conns_cache[ref] = [(k, ("m" if male else "f") if g == "?" else g, a, e) for k, g, a, e in b.conns
+                                    if k in "pa" or (k == "s" and g == "m")]
+            return conns_cache[ref]
 
-        # Every part (not a submodel) becomes a few convex pieces for the physics,
-        # worked out once per part in its own axes and placed with its matrix.
-        hulls = []
-        inside = [False]
-
-        def walk_part(ref, m, colour, invert, depth, record=True, _w=walk, _files=files, _lib=baker.lib):
-            key = ref.strip().lower().replace("\\", "/")
-            if inside[0] or key in _files:
-                return _w(ref, m, colour, invert, depth, record)
-            inside[0] = True
-            try:
-                _w(ref, m, colour, invert, depth, record)
-            finally:
-                inside[0] = False
-            if key not in pieces_cache:
-                sub = Baker(_lib)
+        def part_hulls(ref):
+            if ref not in pieces_cache:
+                sub = Baker(overlay)
                 sub.tris, sub.edges, sub.conns = {}, [], []
                 try:
                     sub.walk(ref, IDENTITY, MAIN, False, 0, False)
                 except FileNotFoundError:
                     pass
-                tris = [t for g in sub.tris.values() for t in g]
-                pieces_cache[key] = part_pieces(tris) if tris else []
-            for pts in pieces_cache[key]:
-                hulls.append([apply(m, *p) for p in pts.tolist()])
+                tris = [t for gg in sub.tris.values() for t in gg]
+                pieces_cache[ref] = [h.tolist() for h in part_pieces(tris)] if tris else []
+            return pieces_cache[ref]
 
-        baker.walk = walk_part
-        baker.tris, baker.edges, baker.conns = {}, [], []
-        baker.walk(order[0], IDENTITY, MAIN, False, 0, False)
-        name = io.stem
-        data, header = pack(name, baker.tris, colours, hulls)
+        # Every part of the model, with where it sits.
+        placed = []  # (path, ref, matrix, colour, invert)
+        parts = []
+
+        def visit(file, m, colour, invert, path):
+            n = 0
+            for raw in files.get(file, []):
+                p = raw.split()
+                if not p or p[0] != "1":
+                    continue
+                n += 1
+                try:
+                    c = int(p[1], 16) if p[1].lower().startswith("0x") else int(p[1])
+                except ValueError:
+                    c = MAIN
+                resolved = colour if c == MAIN else c
+                x, y, zz, a, b, cc, d, e, f, g, h, i = [float(v) for v in p[2:14]]
+                child = (a, b, cc, x, d, e, f, y, g, h, i, zz)
+                cm = mul(m, child)
+                inv = invert ^ (det(child) < 0)
+                ref = " ".join(p[14:]).strip().lower().replace("\\", "/")
+                here = f"{path}/{n}"
+                # A submodel holding its own triangles (Studio's flexible ropes and
+                # hoses) counts as one part.
+                if ref in files and not any(ln[:2] in ("3 ", "4 ") for ln in files[ref]):
+                    visit(ref, cm, resolved, inv, here)
+                    continue
+                placed.append((here, ref, cm, resolved, inv))
+                conns = [(k, gd, apply(cm, *pa), apply(cm, *pb)) for k, gd, pa, pb in part_conns(ref)]
+                hulls = [[apply(cm, *pt) for pt in h] for h in part_hulls(ref)]
+                parts.append(Part(here, ref, conns, hulls))
+
+        visit(order[0], IDENTITY, MAIN, False, "")
+        pieces, joints, dsu, ls = rig(parts, spec)
+        if "--clusters" in flags:
+            pieces = {}
+            for i in range(len(parts)):
+                pieces.setdefault(f"c{dsu.find(i)}", []).append(i)
+            big = max(pieces, key=lambda k: len(pieces[k]))
+            pieces = {"base": pieces.pop(big), **pieces}
+            joints = []
+        if "-v" in flags or "--clusters" in flags:
+            hs = hinges(parts, ls, dsu)
+            members = {}
+            for i in range(len(parts)):
+                members.setdefault(dsu.find(i), []).append(i)
+
+            def label(root):
+                ms = members[root]
+                return f"c{root}[{len(ms)} parts {parts[ms[0]].path}]"
+            print(f"{name}: {len(members)} clusters")
+            for (a, b), L in sorted(hs.items()):
+                (o, d), mid = L[0]
+                f = (mid[0] * 0.4, -mid[1] * 0.4, -mid[2] * 0.4)
+                print(f"   {label(a)} ~ {label(b)}: axis {[round(v, 2) for v in (d[0], -d[1], -d[2])]} at LDraw mm ({f[0]:.0f} {f[1]:.0f} {f[2]:.0f}) via {parts[ls[0][0]].ref}")
+
+        out_pieces = []
+        for pname, idx in pieces.items():
+            bk = Baker(overlay)
+            bk.tris, bk.edges, bk.conns = {}, [], []
+            hl = []
+            for i in idx:
+                path, ref, cm, colour, inv = placed[i]
+                try:
+                    bk.walk(ref, cm, colour, inv, 1, False)
+                except FileNotFoundError as err:
+                    missing.add(str(err))
+                hl += parts[i].hulls
+            out_pieces.append((pname, bk.tris, hl))
+        data, header = pack(name, out_pieces, colours, [j for j in joints])
         (OUT / f"{name}.bin").write_bytes(data)
         total += len(data)
-        ntri = sum(g["indices"] for g in header["groups"]) // 3
+        ntri = sum(gr["indices"] for pc in header["pieces"] for gr in pc["groups"]) // 3
         lo, hi = header["box"]
         size = [round((hi[a] - lo[a]) * 0.4) for a in range(3)]
-        print(f"{name}: {ntri:7d} tris {len(data) / 1024:7.0f} KB  size {size} mm  hulls {len(header['hulls'])}  missing {sorted(missing)[:8]}")
+        print(f"{name}: {ntri:7d} tris {len(data) / 1024:7.0f} KB  size {size} mm  pieces {[(k, len(v)) for k, v in pieces.items()]}  missing {sorted(missing)[:8]}")
+        for j in joints:
+            if j["kind"] == "revolute":
+                print(f"   joint {j['a']} - {j['b']}: axis {j['axis']} at {j['anchor']}")
+            else:
+                print(f"   !! {j['a']} and {j['b']} are stuck together ({j['lines']} lines, {j['locks']} locks)")
         index[name] = {"box": header["box"], "tris": ntri}
-    (OUT / "models.json").write_text(json.dumps(index, indent=1), encoding="utf-8")
+    index_path.write_text(json.dumps(index, indent=1), encoding="utf-8")
     print(f"total {total / 1024 / 1024:.2f} MB")
 
 

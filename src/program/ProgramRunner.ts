@@ -571,6 +571,10 @@ export class ProgramRunner {
       speed(port: unknown) {
         return Math.round(hubMotor(port).m.speed());
       },
+      /** True while motor is physically stalled under load. */
+      stalled(port: unknown) {
+        return !!hubMotor(port).m.stalled?.();
+      },
     };
     const sensorAt = (p: unknown, kind: "color" | "distance" | "force") => {
       check();
@@ -593,7 +597,17 @@ export class ProgramRunner {
     };
     const forceSensor = (p: unknown) => {
       const port = portName(p);
-      return { pressed: () => sensors.pressed(sensorAt(port, "force")) };
+      return {
+        pressed: () => sensors.pressed(sensorAt(port, "force")),
+        force: () => sensors.force(sensorAt(port, "force")),
+      };
+    };
+    const imu = {
+      yaw: () => (check(), Math.round(robot().imu.reading.yaw * 10) / 10),
+      pitch: () => (check(), Math.round(robot().imu.reading.pitch * 10) / 10),
+      roll: () => (check(), Math.round(robot().imu.reading.roll * 10) / 10),
+      accel: () => (check(), [...robot().imu.reading.accel]),
+      batteryVoltage: () => (check(), Math.round(robot().drive.battery.voltageV * 100) / 100),
     };
 
     return {
@@ -611,6 +625,7 @@ export class ProgramRunner {
       motorL: sideMotor("left"),
       motorR: sideMotor("right"),
       hub,
+      imu,
       color: colorByIndex(0),
       color2: colorByIndex(1),
       distance: distanceByIndex(0),

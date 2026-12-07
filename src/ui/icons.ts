@@ -25,6 +25,10 @@ const paths = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.500 12 21.500 12 18 18.500 12 18.500 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
   panelLeft: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/>',
   panelRight: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M14.5 5v14"/>',
+  trail: '<path d="M4 18c3-7 5 3 8-5s5-4 8-7"/><circle cx="4" cy="18" r="1.5"/><circle cx="20" cy="6" r="1.5"/>',
+  ruler: '<path d="M4 16L16 4l4 4L8 20z"/><path d="M9.5 10.5l2 2M12.5 7.5l1.5 1.5M6.5 13.5l1.5 1.5"/>',
+  sliders: '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="#14171b"/><circle cx="15" cy="12" r="2" fill="#14171b"/><circle cx="11" cy="17" r="2" fill="#14171b"/>',
+  batch: '<path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>',
   // Brand mark: top view of a two-wheeled robot
   mark: '<rect x="6" y="4.5" width="12" height="15" rx="3"/><path d="M3.5 9v6M20.5 9v6"/><circle cx="12" cy="9.5" r="1.6"/>',
 };
