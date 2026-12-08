@@ -509,7 +509,6 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M08",
-      modelled: false,
       ru: "Опутанное дерево",
       kk: "Шырмалған ағаш",
       label: bgXY(0.27, 0.09),
@@ -518,7 +517,8 @@ export const BIOGLOW_SEASON: SeasonDef = {
           id: "vine",
           ru: "Лиана распутана и касается коврика",
           kk: "Лиана шешіліп кілемшеге тиді",
-          check: { kind: "moved", model: "M07", body: "base", min: 0.03 },
+          // The vine tips over south from standing (~5°) and lies on the mat at ~95°.
+          check: { kind: "joint", model: "M07", joint: "vine", min: 75 },
           points: 30,
         },
       ],
@@ -705,7 +705,9 @@ export const BIOGLOW_SEASON: SeasonDef = {
     // and is lifted up and over to the north (extended).
     at("M05", 0.16, 0.085, -90, { pieces: { arm: { startAngle: 180, limits: [0, 178], friction: 0.3 } } }),
     at("M06", 0.77, 0.10, 0),
-    at("M07", 0.30, 0.11, 0),
+    // Big tree: M08 Tangled — the vine (axle chain) stands beside the trunk on its foot bar;
+    // tipped south over the bar's edge (pivot), it falls over onto the mat.
+    at("M07", 0.30, 0.11, 0, { pieces: { vine: { friction: 0.05, pivot: [60, 1, -10], limits: [-5, 100] } } }),
     // Fragile Microhabitats (M10): spider + snail habitats on Dual Lock; a hard hit breaks them loose.
     at("M08", 0.45, 0.09, 0, { dualLockForceN: 8 }),
     at("M09", 0.71, 0.45, 0),
