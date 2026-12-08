@@ -24,36 +24,95 @@ function setMatPixels(source: CanvasImageSource, w: number, h: number) {
 
 /** Builds the table, mat and border walls (visuals only; physics lives in PhysicsWorld). */
 export function buildField(scene: THREE.Scene, season: SeasonDef): { mat: THREE.Mesh } {
-  // Table top
+  // Natural birch-plywood FLL table top with procedural wood grain
+  const woodTex = plywoodTexture();
   const table = new THREE.Mesh(
     new THREE.BoxGeometry(MAT.length + TABLE_MARGIN * 2, 0.04, MAT.width + TABLE_MARGIN * 2),
-    new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({
+      map: woodTex,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    }),
   );
   table.position.y = -0.0205;
   table.receiveShadow = true;
+  table.matrixAutoUpdate = false;
+  table.updateMatrix();
   scene.add(table);
 
-  // Mat
-  const matMaterial = new THREE.MeshStandardMaterial({ roughness: 0.95, map: seasonMatTexture(season) });
+  // Matte-satin vinyl FLL mat (rich colors, zero white glare, deep crisp shadows)
+  const matMaterial = new THREE.MeshStandardMaterial({
+    roughness: 0.82,
+    metalness: 0.0,
+    envMapIntensity: 0.12,
+    map: seasonMatTexture(season),
+  });
   const mat = new THREE.Mesh(new THREE.PlaneGeometry(MAT.length, MAT.width), matMaterial);
   mat.rotation.x = -Math.PI / 2;
   mat.position.y = 0; // exactly the physics floor
   mat.receiveShadow = true;
+  mat.matrixAutoUpdate = false;
+  mat.updateMatrix();
   scene.add(mat);
   if (season.mat) void loadSeasonMat(matMaterial, season.mat);
   else void tryLoadMatImage(matMaterial);
 
-  // Border walls
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.8 });
+  // Border walls with matte dark-charcoal finish & subtle top trim bevel highlight
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x20242c,
+    roughness: 0.52,
+    metalness: 0.08,
+    envMapIntensity: 0.65,
+  });
+  const capMat = new THREE.MeshStandardMaterial({
+    color: 0x353c48,
+    roughness: 0.42,
+    metalness: 0.12,
+    envMapIntensity: 0.8,
+  });
   for (const w of wallBoxes()) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w.sx, w.sy, w.sz), wallMat);
     mesh.position.set(w.x, w.y, w.z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
     scene.add(mesh);
+
+    // Subtle top edge cap gives clean visual silhouette against the dark studio backdrop
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w.sx + 0.001, 0.004, w.sz + 0.001), capMat);
+    cap.position.set(w.x, w.y + w.sy / 2 + 0.0015, w.z);
+    cap.receiveShadow = true;
+    cap.matrixAutoUpdate = false;
+    cap.updateMatrix();
+    scene.add(cap);
   }
 
   return { mat };
+}
+
+/** Procedural birch plywood wood-grain texture for the FLL table margins. */
+function plywoodTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = 512;
+  c.height = 512;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#96744c";
+  g.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 2) {
+    const wave = Math.sin(y * 0.09) * 7 + Math.sin(y * 0.37) * 3;
+    const tone = Math.round(138 + wave);
+    g.fillStyle = `rgb(${tone + 18}, ${tone - 12}, ${tone - 46})`;
+    g.fillRect(0, y, 512, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.anisotropy = 8;
+  return tex;
 }
 
 /** Swap the mat texture (and colour-sensor pixels) to match a new season. */
@@ -90,7 +149,7 @@ export async function applyCustomMatFile(matMesh: THREE.Mesh, file: File): Promi
     setMatPixels(c, c.width, c.height);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = 16;
     material.map?.dispose();
     material.map = tex;
     material.needsUpdate = true;
@@ -131,7 +190,7 @@ async function loadSeasonMat(material: THREE.MeshStandardMaterial, mat: NonNulla
     setMatPixels(c, c.width, c.height);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = 16;
     material.map?.dispose();
     material.map = tex;
     material.needsUpdate = true;

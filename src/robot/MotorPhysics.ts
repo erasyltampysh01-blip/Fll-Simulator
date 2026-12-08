@@ -49,110 +49,94 @@ export class BatteryPack {
     return this.totalCurrentA;
   }
 
-  /** Normalized voltage scale relative to nominal 8.4V. */
   get busScale(): number {
     return this.busVoltageV / BATTERY_CONSTANTS.nominalVoltageV;
   }
 
-  /** Nominal scale based on SoC alone (without transient sag). */
   get nominalScale(): number {
     return voltageFactor(this.socPercent);
   }
 
-  /** Update instantaneous bus voltage from the sum of motor currents over dt. */
   update(motorCurrentSumA: number, dt: number) {
     const I = BATTERY_CONSTANTS.hubQuiescentA + Math.max(0, motorCurrentSumA);
     this.totalCurrentA = I;
     const voc = openCircuitVoltage(this.socPercent);
     this.busVoltageV = Math.max(BATTERY_CONSTANTS.minBusVoltageV, voc - I * BATTERY_CONSTANTS.internalResistanceOhm);
-    // Gentle real coulomb counting over match duration
-    const dSoc = (I * dt / BATTERY_CONSTANTS.capacityAs) * 100;
+    const dSoc = ((I * dt) / BATTERY_CONSTANTS.capacityAs) * 100;
     this.socPercent = Math.max(50, this.socPercent - dSoc);
   }
 }
 
 /**
- * Electromechanical DC Motor + Planetary Gearbox Backlash + Closed-Loop SPIKE Hub PID.
+ * Electromechanical DC Motor + True Kinematic Play Gearbox Backlash + Closed-Loop SPIKE Hub PID.
  *
- * Equations (run at 960 Hz = 4 substeps per 240 Hz physics tick):
- *   I = (u * V_bus - K_e * omega_m) / R_m
- *   tau_shaft = eta * K_t * I - tau_cog * tanh(omega_m / w_eps) - b_m * omega_m
- *   J_eq * d(omega_m)/dt = tau_shaft - tau_gear_load
- *   tau_gear_load = backlashSpring(theta_m - theta_out, backlashDeg)
- *
- * When a wheel hits a wall with high grip, tau_gear_load rises up to stall torque,
- * physically halting the motor rotor and encoder instead of letting the encoder spin open-loop!
+ * Physics (960 Hz = 4 substeps per 240 Hz rigid-body step):
+ * 1. Armature circuit: I = (u * V_bus - K_e * omega_m) / R_m
+ * 2. Electromagnetic + gearbox friction torque:
+ *      tau_shaft = eta * K_t * I - tau_cog * tanh(omega_m / w_eps) - b_m * omega_m
+ * 3. True mechanical backlash play operator (half-play h = backlashDeg / 2):
+ *    - When |theta_m - theta_out| < h: teeth are disengaged (inBacklash = true, zero load, zero drive)
+ *    - When |theta_m - theta_out| >= h: teeth engage cleanly (theta_out tracks theta_m -/+ h),
+ *      transmitting full wheel drive speed & feeling real external tire reaction torque!
+ * 4. Static grip lock / real wall stall:
+ *    - When tire grip torque exceeds available motor torque (tau_grip > |tau_drive|) and wheel is pinned
+ *      against an obstacle, the shaft locks to the physical wheel speed -> rotor & encoder HALT,
+ *      current spikes to I_stall, and `stalled` flips true!
  */
 export class ElectromechMotor {
   readonly spec: ElectromechMotorSpec;
-  /** Commanded target speed (deg/s). */
   targetDegPerSec = 0;
-  /** Internal motor rotor speed (rad/s) and angle (rad). */
   rotorSpeedRad = 0;
   rotorAngleRad = 0;
-  /** Output shaft angle (rad) & speed (rad/s) after planetary gearbox backlash. */
   outputAngleRad = 0;
   outputSpeedRad = 0;
-  /** Active stop behavior when targetDegPerSec === 0. */
   stopMode: MotorStopMode = "brake";
-  /** Gearbox backlash deadzone (deg); 0 in ideal mode, ~3.5-5.5 deg in tournament/stress. */
   backlashDeg = 0;
-  /** Live PWM duty cycle [-1, 1]. */
   pwm = 0;
-  /** Live electrical current (A). */
   currentA = 0;
-  /** Live torque delivered at the output shaft (N·m). */
   outputTorqueNm = 0;
-  /** True when motor is stalled under heavy load. */
   stalled = false;
-  /** Continuous stall timer (s). */
   private stallTimer = 0;
-  /** PID integral accumulator for speed control. */
   private pidIntegral = 0;
-  /** Effective max speed cap override (deg/s) from RobotConfig. */
   private readonly maxSpeedOverrideDeg: number;
   private readonly accelOverrideDeg: number;
-  /** Smoothed speed command (deg/s) for trapezoidal ramp. */
   private rampedTargetDeg = 0;
-  /** Computed motor constants K_e (V·s/rad) and K_t (N·m/A). */
   private readonly ke: number;
   private readonly kt: number;
+  private _inBacklash = false;
 
   constructor(size: MotorSize, maxSpeedDeg?: number, accelDeg = 4000) {
     this.spec = MOTOR_SPECS[size];
     this.maxSpeedOverrideDeg = maxSpeedDeg ?? this.spec.maxSpeed;
     this.accelOverrideDeg = accelDeg;
     const wNoLoad = this.maxSpeedOverrideDeg * DEG;
-    // Calibrate K_e so no-load speed at V_nom matches maxSpeedOverrideDeg,
-    // and K_t so stall torque at V_nom matches spec.torque!
     this.ke = this.spec.nominalVoltage / Math.max(1e-3, wNoLoad);
     const iStall = this.spec.nominalVoltage / this.spec.resistanceOhm;
     this.kt = this.spec.torque / Math.max(1e-3, iStall * this.spec.gearboxEfficiency);
   }
 
-  /** Effective voltage-scaled max speed (deg/s). */
   effectiveMaxSpeed(busScale: number): number {
     return this.maxSpeedOverrideDeg * busScale;
   }
 
   /**
-   * Advance the motor electromechanical dynamics by one substep `dt` (typically 1/960 s).
-   * `externalLoadTorqueNm` is the physical reaction torque pushed back from the wheel/arm (N·m).
-   * `externalOutputSpeedRad` is the actual physical speed of the driven wheel rim / arm (rad/s).
-   * `coupledToBody` indicates whether externalOutputSpeedRad is mechanically locked to the wheel.
+   * Advance motor electromechanical state by one substep `dt` (typically 1/960 s).
+   * - `externalLoadTorqueNm`: actual longitudinal tire reaction torque pushed back from the wheel (N·m).
+   * - `wheelSpeedRad`: actual physical angular velocity of the wheel on the mat (v_along / R).
+   * - `tireGripTorqueCapNm`: maximum torque the tire can support on the mat before breaking traction (mu * N * R).
    */
   step(
     dt: number,
     busVoltageV: number,
     externalLoadTorqueNm: number,
-    externalOutputSpeedRad?: number,
-    coupledToBody = false,
+    wheelSpeedRad?: number,
+    tireGripTorqueCapNm?: number,
   ) {
     const busScale = busVoltageV / this.spec.nominalVoltage;
     const capDeg = this.maxSpeedOverrideDeg * busScale;
     const clampedTarget = Math.max(-capDeg, Math.min(capDeg, this.targetDegPerSec));
 
-    // Trapezoidal acceleration limiter (like SPIKE hub firmware motion profile)
+    // Trapezoidal acceleration profile
     const maxDv = this.accelOverrideDeg * busScale * dt;
     const dv = clampedTarget - this.rampedTargetDeg;
     this.rampedTargetDeg += Math.abs(dv) <= maxDv ? dv : Math.sign(dv) * maxDv;
@@ -160,7 +144,7 @@ export class ElectromechMotor {
     const targetRad = this.rampedTargetDeg * DEG;
     const w = this.rotorSpeedRad;
 
-    // Hub firmware closed-loop controller
+    // SPIKE Hub closed-loop speed controller
     if (Math.abs(this.targetDegPerSec) < 0.5 && this.stopMode === "coast") {
       this.pwm = 0;
       this.pidIntegral = 0;
@@ -170,9 +154,9 @@ export class ElectromechMotor {
     } else {
       const err = targetRad - w;
       const ff = (targetRad * this.ke) / Math.max(1, busVoltageV);
-      const kp = 0.24;
-      const ki = 1.8;
-      this.pidIntegral = Math.max(-0.45, Math.min(0.45, this.pidIntegral + err * ki * dt));
+      const kp = 0.28;
+      const ki = 2.2;
+      this.pidIntegral = Math.max(-0.55, Math.min(0.55, this.pidIntegral + err * ki * dt));
       this.pwm = Math.max(-1, Math.min(1, ff + kp * err + this.pidIntegral));
     }
 
@@ -185,62 +169,100 @@ export class ElectromechMotor {
         : (vApplied - backEmf) / this.spec.resistanceOhm;
     this.currentA = current;
 
-    // Shaft electromagnetic + gearbox friction torque
+    // Electromagnetic + internal gearbox friction torque
     const tauElec = this.kt * current * this.spec.gearboxEfficiency;
     const tauCog = this.spec.coggingTorqueNm * Math.tanh(w / 0.35);
     const tauVisc = this.spec.viscousDamping * w;
     const tauNetDrive = tauElec - tauCog - tauVisc;
 
-    // Gearbox backlash coupling between rotor and output shaft
+    // True play-operator gearbox backlash with smooth engagement (zero square-wave chatter!):
+    // Rotor moves freely inside [-halfDead, +halfDead] relative to outputAngleRad.
+    // Once contact is established on either flank, teeth stay smoothly engaged while driving
+    // in that direction, and only disengage when reversing across the deadzone!
     const halfDead = (this.backlashDeg * DEG) * 0.5;
-    let tauLoad = externalLoadTorqueNm;
+    const relPos = this.rotorAngleRad - this.outputAngleRad;
+    const tol = 1e-4;
+    let engaged = halfDead <= 1e-6;
+    if (!engaged) {
+      if (relPos >= halfDead - tol && (tauNetDrive >= -0.002 || this.rotorSpeedRad > 0.05)) engaged = true;
+      else if (relPos <= -halfDead + tol && (tauNetDrive <= 0.002 || this.rotorSpeedRad < -0.05)) engaged = true;
+    }
+    this._inBacklash = !engaged;
 
-    if (halfDead > 1e-6 && coupledToBody && externalOutputSpeedRad !== undefined) {
-      this.outputSpeedRad = externalOutputSpeedRad;
-      this.outputAngleRad += this.outputSpeedRad * dt;
-      const diff = this.rotorAngleRad - this.outputAngleRad;
-      const relW = this.rotorSpeedRad - this.outputSpeedRad;
-      if (Math.abs(diff) <= halfDead) {
-        // Inside backlash deadzone: rotor spins freely without transmitting torque to wheel!
-        tauLoad = 0;
-        this.outputTorqueNm = 0;
+    // Compute physical reaction torque from the driven wheel:
+    // If the tire is pinned with static grip exceeding motor torque (tau_grip > |tau_drive|),
+    // the tire cannot slip — it locks the rotor toward the actual physical wheel speed (true stall!).
+    let tauLoad = 0;
+    let gripLocked = false;
+    if (engaged) {
+      if (
+        wheelSpeedRad !== undefined &&
+        tireGripTorqueCapNm !== undefined &&
+        tireGripTorqueCapNm > Math.abs(tauNetDrive) * 1.02 &&
+        Math.abs(wheelSpeedRad) < Math.abs(this.rampedTargetDeg * DEG) * 0.25 &&
+        Math.abs(this.rampedTargetDeg) > 15
+      ) {
+        // Static tire traction exceeds motor stall torque: physical wall/obstacle stall!
+        gripLocked = true;
+        const jEff = this.spec.reflectedInertia;
+        const tauLock = tauNetDrive + ((this.rotorSpeedRad - wheelSpeedRad) * jEff) / Math.max(dt * 2, 1e-4);
+        tauLoad = Math.max(-tireGripTorqueCapNm, Math.min(tireGripTorqueCapNm, tauLock));
       } else {
-        const pen = diff > 0 ? diff - halfDead : diff + halfDead;
-        const kGear = 18.0; // N·m/rad tooth stiffness
-        const cGear = 0.12; // N·m·s/rad gear contact damping
-        const tauMesh = kGear * pen + cGear * relW;
-        const maxT = this.spec.torque * busScale;
-        tauLoad = Math.max(-maxT, Math.min(maxT, tauMesh));
-        this.outputTorqueNm = tauLoad;
+        tauLoad = externalLoadTorqueNm;
       }
+      this.outputTorqueNm = tauLoad;
     } else {
-      this.outputTorqueNm = tauNetDrive;
+      this.outputTorqueNm = 0;
     }
 
-    // Integrate rotor angular velocity (clamped to physical no-load + stall stability)
+    // Integrate rotor velocity
     const jEff = this.spec.reflectedInertia;
     const alpha = (tauNetDrive - tauLoad) / jEff;
     this.rotorSpeedRad += alpha * dt;
 
-    // Prevent unphysical reverse runaway when braking
-    if (Math.abs(this.targetDegPerSec) < 0.5 && this.stopMode === "brake" && Math.abs(this.rotorSpeedRad) < 0.08 && Math.abs(tauLoad) < this.spec.coggingTorqueNm * 1.5) {
+    if (gripLocked && wheelSpeedRad !== undefined && Math.abs(this.rotorSpeedRad - wheelSpeedRad) < 0.3) {
+      this.rotorSpeedRad = wheelSpeedRad;
+    }
+
+    if (
+      Math.abs(this.targetDegPerSec) < 0.5 &&
+      this.stopMode === "brake" &&
+      Math.abs(this.rotorSpeedRad) < 0.08 &&
+      Math.abs(tauLoad) < this.spec.coggingTorqueNm * 1.5
+    ) {
       this.rotorSpeedRad = 0;
     }
 
-    // Clamp rotor speed cleanly to mechanical no-load ceiling
     const maxW = this.maxSpeedOverrideDeg * DEG * busScale * 1.05;
     if (Math.abs(this.rotorSpeedRad) > maxW) this.rotorSpeedRad = Math.sign(this.rotorSpeedRad) * maxW;
 
     this.rotorAngleRad += this.rotorSpeedRad * dt;
-    if (halfDead <= 1e-6 || !coupledToBody) {
+
+    // Advance output shaft smoothly through the play operator (no step-to-step zero dropouts!)
+    if (halfDead <= 1e-6) {
       this.outputAngleRad = this.rotorAngleRad;
       this.outputSpeedRad = this.rotorSpeedRad;
+    } else {
+      const nextDiff = this.rotorAngleRad - this.outputAngleRad;
+      if (nextDiff > halfDead) {
+        this.outputAngleRad = this.rotorAngleRad - halfDead;
+        this.outputSpeedRad = this.rotorSpeedRad;
+        this._inBacklash = false;
+      } else if (nextDiff < -halfDead) {
+        this.outputAngleRad = this.rotorAngleRad + halfDead;
+        this.outputSpeedRad = this.rotorSpeedRad;
+        this._inBacklash = false;
+      } else {
+        // Inside backlash deadzone: output shaft smoothly coasts down instead of snapping to 0
+        this.outputSpeedRad *= Math.exp(-dt * 25);
+        this._inBacklash = true;
+      }
     }
 
-    // Stall detector (mirrors real SPIKE hub stall flag)
-    const stallCurrentThreshold = (busVoltageV / this.spec.resistanceOhm) * 0.68;
+    // Stall detector (mirrors real SPIKE Hub stall flag)
+    const stallCurrentThreshold = (busVoltageV / this.spec.resistanceOhm) * 0.65;
     const isTryingToMove = Math.abs(this.targetDegPerSec) > 15;
-    if (isTryingToMove && Math.abs(this.currentA) > stallCurrentThreshold && Math.abs(this.rotorSpeedRad) < 0.25) {
+    if (isTryingToMove && Math.abs(this.currentA) > stallCurrentThreshold && Math.abs(this.rotorSpeedRad) < 0.35) {
       this.stallTimer += dt;
     } else {
       this.stallTimer = Math.max(0, this.stallTimer - dt * 3);
@@ -248,29 +270,24 @@ export class ElectromechMotor {
     this.stalled = this.stallTimer > 0.08;
   }
 
-  /** Maximum torque currently available at the output shaft (N·m). */
   availableTorqueNm(busVoltageV: number): number {
     const busScale = busVoltageV / this.spec.nominalVoltage;
     const wMax = Math.max(1e-3, this.maxSpeedOverrideDeg * DEG * busScale);
     const speedFrac = Math.min(0.95, Math.abs(this.rotorSpeedRad) / wMax);
-    // Real DC motor torque-speed droop + stall torque limit
     const droop = Math.max(0.18, 1 - 0.72 * speedFrac);
     return this.spec.torque * busScale * droop;
   }
 
   /** True if the gearbox is currently inside its angular backlash deadzone. */
   get inBacklash(): boolean {
-    if (this.backlashDeg <= 0) return false;
-    return Math.abs(this.rotorAngleRad - this.outputAngleRad) < (this.backlashDeg * DEG) * 0.48;
+    return this._inBacklash;
   }
 
-  /** Quantized SPIKE Prime encoder angle (1° resolution in realistic mode, exact otherwise). */
   encoderDeg(quantize = false): number {
     const deg = this.rotorAngleRad / DEG;
     return quantize ? Math.round(deg) : deg;
   }
 
-  /** Measured shaft speed (deg/s). */
   speedDeg(): number {
     return this.rotorSpeedRad / DEG;
   }
@@ -288,5 +305,6 @@ export class ElectromechMotor {
     this.stalled = false;
     this.stallTimer = 0;
     this.pidIntegral = 0;
+    this._inBacklash = false;
   }
 }

@@ -17,6 +17,10 @@ export interface MissionResult {
   items: ItemResult[];
   points: number;
   max: number;
+  /** True when official "No Equipment Constraint" zeroes the mission because robot is touching it. */
+  blockedByEquipment?: boolean;
+  /** True when a critical mission rule (e.g. M04 katydid disturbed) zeroes the mission. */
+  disqualified?: boolean;
 }
 
 export interface ScoreSheet {
@@ -54,8 +58,15 @@ export class Scorer {
   }
 
   score(robot: Robot, tokens: number): ScoreSheet {
+    const rBox = robotBox(robot);
     const missions = this.season.missions.map((mission) => {
-      const items = mission.items.map((item) => ({ item, met: this.safeCheck(item.check, robot), points: 0 }));
+      const blockedByEquipment = mission.noEquipment ? this.robotTouchesModel(rBox, mission.noEquipment) : false;
+      const disqualified = mission.failIf ? this.safeCheck(mission.failIf, robot) : false;
+      const items = mission.items.map((item) => ({
+        item,
+        met: !blockedByEquipment && !disqualified && this.safeCheck(item.check, robot),
+        points: 0,
+      }));
       // Groups: only the best true item counts.
       const best = new Map<string, ItemResult>();
       for (const r of items) {
@@ -69,13 +80,38 @@ export class Scorer {
       }
       for (const r of best.values()) r.points = r.item.points;
       const max = maxPoints(mission.items);
-      return { mission, items, points: items.reduce((s, r) => s + r.points, 0), max };
+      return {
+        mission,
+        items,
+        points: items.reduce((s, r) => s + r.points, 0),
+        max,
+        blockedByEquipment,
+        disqualified,
+      };
     });
     const pp = this.season.precisionPoints;
     const precision = { tokens, points: pp[Math.max(0, Math.min(pp.length - 1, tokens))] ?? 0, max: Math.max(...pp) };
     const total = missions.reduce((s, m) => s + m.points, 0) + precision.points;
     const max = missions.reduce((s, m) => s + m.max, 0) + precision.max;
     return { missions, precision, total, max };
+  }
+
+  /** True if the robot's bounding box touches any piece of `modelId` (No Equipment Constraint). */
+  private robotTouchesModel(rBox: THREE.Box3, modelId: string): boolean {
+    if (rBox.isEmpty()) return false;
+    const padded = rBox.clone().expandByScalar(0.004);
+    if (this.byId.has(modelId)) {
+      for (const b of this.model(modelId).bodiesWithPictures()) {
+        if (padded.intersectsBox(worldBox(b.picture))) return true;
+      }
+      return false;
+    }
+    if (this.decor) {
+      for (const p of this.decor.pieces) {
+        if (p.model === modelId && padded.intersectsBox(worldBox(p.group))) return true;
+      }
+    }
+    return false;
   }
 
   /** The robot stands wholly inside `zone`. */
@@ -130,6 +166,19 @@ export class Scorer {
       }
       case "robotInZone":
         return boxIn(robotBox(robot), this.zone(c.zone), !!c.whole);
+      case "robotInspection": {
+        const b = robotBox(robot);
+        if (b.isEmpty()) return false;
+        const size = b.getSize(new THREE.Vector3());
+        // Check footprint against launch area limits AND height <= 305 mm (12 inches), plus <= 4 motors rule
+        const motorCount = Object.values(robot.ports).filter((p) => p?.type === "motor").length;
+        return (
+          size.x <= c.maxW + EDGE &&
+          size.z <= c.maxD + EDGE &&
+          b.max.y <= c.maxH + EDGE &&
+          motorCount <= 4
+        );
+      }
       case "inHeight": {
         const target = this.bodyOrDecor(c.model, c.body);
         if (!target) return false;
@@ -145,6 +194,18 @@ export class Scorer {
         const boxB = worldBox(b.picture);
         return boxA.intersectsBox(boxB);
       }
+      case "near": {
+        const a = this.bodyOrDecor(c.modelA, c.bodyA);
+        const b = this.bodyOrDecor(c.modelB, c.bodyB);
+        if (!a || !b) return false;
+        const ca = worldBox(a.picture).getCenter(new THREE.Vector3());
+        const cb = worldBox(b.picture).getCenter(new THREE.Vector3());
+        return Math.hypot(ca.x - cb.x, ca.z - cb.z) <= c.maxDist;
+      }
+      case "all":
+        return c.checks.every((sub) => this.safeCheck(sub, robot));
+      case "any":
+        return c.checks.some((sub) => this.safeCheck(sub, robot));
     }
   }
 
@@ -210,8 +271,23 @@ function boxIn(b: THREE.Box3, zone: Zone, whole: boolean) {
 
 /** The robot's outline seen from above (chassis and arms). */
 export function robotBox(robot: Robot) {
-  const box = worldBox(robot.object);
-  for (const a of robot.arms) box.union(worldBox(a.object));
+  const box = partsBox(robot.object);
+  for (const a of robot.arms) box.union(partsBox(a.object));
+  return box;
+}
+
+/** Box of the robot's real parts: the soft contact-shadow decal under it is not part of the robot. */
+function partsBox(o: THREE.Object3D) {
+  o.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const part = new THREE.Box3();
+  o.traverse((c) => {
+    const mesh = c as THREE.Mesh;
+    if (!mesh.isMesh || mesh.userData.decal || !mesh.geometry) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    part.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
+    box.union(part);
+  });
   return box;
 }
 

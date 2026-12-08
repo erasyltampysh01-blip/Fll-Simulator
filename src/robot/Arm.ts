@@ -87,6 +87,7 @@ export class Arm {
         .setAdditionalMassProperties(inertia.mass, inertia.com, inertia.principalInertia, inertia.principalFrame)
         .setCanSleep(false)
         .setCcdEnabled(true)
+        .setAdditionalSolverIterations(4)
         .setAngularDamping(0.35),
     );
     for (const c of def.colliders) {

@@ -64,6 +64,7 @@ export class MatchPanel {
         <div class="mt-time" data-time>${clock(m.timeLeft)}</div>
         <div class="mt-score"><b data-total>${sheet?.total ?? 0}</b><span>/ ${sheet?.max ?? 0}</span></div>
       </div>
+      <div class="mt-progress"><div class="mt-progress-fill" data-progress style="width:${sheet?.max ? Math.min(100, Math.round((sheet.total / sheet.max) * 100)) : 0}%"></div></div>
       <div class="mt-row">
         <span class="mt-label">${t("mt_tokens")}</span><span class="mt-tokens">${tokens}</span>
       </div>
@@ -123,9 +124,18 @@ export class MatchPanel {
         .map((i) => `<li class="${i.points > 0 ? "met" : ""}"><span>${name(i.item)}</span><b>${i.points > 0 ? "+" + i.points : i.item.points}</b></li>`)
         .join("");
       const open = this.unfolded.has(r.mission.id);
-      return `<div class="mt-mission${r.points > 0 ? " got" : ""}${open ? " open" : ""}">
-        <div class="mt-mhead" data-mission="${r.mission.id}"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span><b>${r.points}<small>/${r.max}</small></b></div>
-        ${open ? `<ul>${items}</ul>` : ""}
+      const noEqBadge = r.mission.noEquipment
+        ? `<span class="mt-noeq${r.blockedByEquipment ? " hit" : ""}" title="${r.blockedByEquipment ? t("mt_noEquipHit") : t("mt_noEquip")}">🚫</span>`
+        : "";
+      const warnRow = r.blockedByEquipment
+        ? `<li class="warn-row"><span>${t("mt_noEquipHit")}</span><b>0</b></li>`
+        : r.disqualified
+          ? `<li class="warn-row"><span>${t("mt_disq")}</span><b>0</b></li>`
+          : "";
+      const warnCls = r.blockedByEquipment || r.disqualified ? " blocked" : "";
+      return `<div class="mt-mission${r.points > 0 ? " got" : ""}${warnCls}${open ? " open" : ""}">
+        <div class="mt-mhead" data-mission="${r.mission.id}"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span>${noEqBadge}<b>${r.points}<small>/${r.max}</small></b></div>
+        ${open ? `<ul>${warnRow}${items}</ul>` : ""}
       </div>`;
     });
     rows.push(`<div class="mt-mission${sheet.precision.points > 0 ? " got" : ""}">
@@ -190,6 +200,8 @@ export class MatchPanel {
     this.sheet = sheet;
     const total = this.root.querySelector<HTMLElement>("[data-total]");
     if (total) total.textContent = String(sheet.total);
+    const bar = this.root.querySelector<HTMLElement>("[data-progress]");
+    if (bar) bar.style.width = `${sheet.max ? Math.min(100, Math.round((sheet.total / sheet.max) * 100)) : 0}%`;
     const list = this.root.querySelector<HTMLElement>("[data-missions]");
     const html = this.missionsHtml(sheet);
     if (list && list.dataset.html !== html) {

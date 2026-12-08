@@ -38,6 +38,8 @@ interface Contact {
   /** Cast distance at which the spring holds exactly the static load. */
   restLength: number;
   compression: number;
+  /** Low-pass filtered compression rate (m/s) to eliminate 240 Hz vertical contact buzz. */
+  smoothRate: number;
   /** Normal force this step, N. */
   load: number;
   grounded: boolean;
@@ -221,6 +223,8 @@ export class Robot {
   private readonly rightWheelTorque: number;
   private lastLoadLeftNm = 0;
   private lastLoadRightNm = 0;
+  private lastGripCapLeftNm = 0;
+  private lastGripCapRightNm = 0;
   private lastWheelSpeedLeftRad = 0;
   private lastWheelSpeedRightRad = 0;
   private hasWheelFeedback = false;
@@ -285,6 +289,8 @@ export class Robot {
 
     this.body = physics.world.createRigidBody(
       R.RigidBodyDesc.dynamic()
+        .setTranslation(startPose.x, 0, startPose.z)
+        .setRotation(quatY(startPose.theta))
         .setAdditionalMassProperties(
           m,
           { x: cfg.centerOfMass.x, y: cfg.centerOfMass.y, z: cfg.centerOfMass.z ?? 0 },
@@ -292,7 +298,8 @@ export class Robot {
           pFrame,
         )
         .setCanSleep(false)
-        .setCcdEnabled(true),
+        .setCcdEnabled(true)
+        .setAdditionalSolverIterations(4),
     );
 
     this.parts = this.solidParts();
@@ -354,6 +361,7 @@ export class Robot {
       tireSpec,
       restLength: travel + staticLoad / cfg.suspension.stiffness,
       compression: 0,
+      smoothRate: 0,
       load: 0,
       grounded: false,
       slip: 0,
@@ -399,6 +407,7 @@ export class Robot {
     for (const def of cfg.custom?.arms ?? []) this.arms.push(new Arm(physics, def, this.body, cfg.custom!));
     for (const def of cfg.custom?.passiveHinges ?? []) this.passiveHinges.push(new PassiveHinge(physics, def, this.body, cfg.custom!));
     this.spinWheels = cfg.custom && cfg.custom.parts.length > 0 ? this.buildCustomModel() : this.buildModel();
+    this.addContactShadow();
     physics.track(this.body, this.object);
     this.reset();
   }
@@ -413,6 +422,7 @@ export class Robot {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     for (const c of this.contacts) {
       c.compression = 0;
+      c.smoothRate = 0;
       c.load = 0;
       c.grounded = false;
       c.slip = 0;
@@ -423,6 +433,8 @@ export class Robot {
     this.slip = 0;
     this.lastLoadLeftNm = 0;
     this.lastLoadRightNm = 0;
+    this.lastGripCapLeftNm = 0;
+    this.lastGripCapRightNm = 0;
     this.lastWheelSpeedLeftRad = 0;
     this.lastWheelSpeedRightRad = 0;
     this.hasWheelFeedback = false;
@@ -511,7 +523,7 @@ export class Robot {
     }
     for (const ph of this.passiveHinges) ph.prePhysics(dt, this.body);
 
-    // 960 Hz electromechanical motor step with real load torque feedback from previous step
+    // 960 Hz electromechanical motor step with real load torque & static grip cap feedback
     this.target = this.drive.step(
       dt,
       this.lastLoadLeftNm,
@@ -519,6 +531,8 @@ export class Robot {
       this.hasWheelFeedback ? this.lastWheelSpeedLeftRad : undefined,
       this.hasWheelFeedback ? this.lastWheelSpeedRightRad : undefined,
       armCurrentSum,
+      this.hasWheelFeedback ? this.lastGripCapLeftNm : undefined,
+      this.hasWheelFeedback ? this.lastGripCapRightNm : undefined,
     );
 
     const R = this.physics.R;
@@ -532,6 +546,9 @@ export class Robot {
     const down = this._down.copy(up).negate();
     const fwd = this._fwd.copy(FWD).applyQuaternion(q);
     const m = this.body.mass();
+    // Rapier defers committing additionalMassProperties until the body's first world.step().
+    // Skip suspension impulses on that single 4 ms birth tick so hot-spawning a robot never launches it.
+    if (m < cfg.mass * 0.25) return;
     const { stiffness: k, damping: d } = cfg.suspension;
     const yawRate = this.body.angvel().y;
 
@@ -555,6 +572,8 @@ export class Robot {
     let slipN = 0;
     let loadLeftNmSum = 0;
     let loadRightNmSum = 0;
+    let gripCapLeftNmSum = 0;
+    let gripCapRightNmSum = 0;
     let speedLeftRad = 0;
     let speedRightRad = 0;
     let leftCount = 0;
@@ -590,6 +609,7 @@ export class Robot {
 
       if (!hit) {
         c.compression = 0;
+        c.smoothRate = 0;
         c.load = 0;
         c.grounded = false;
         c.slip = 0;
@@ -605,6 +625,7 @@ export class Robot {
 
       if (effectiveToi >= c.restLength) {
         c.compression = 0;
+        c.smoothRate = 0;
         c.load = 0;
         c.grounded = false;
         c.slip = 0;
@@ -625,7 +646,9 @@ export class Robot {
       c.worldPoint.copy(point);
 
       const compression = c.restLength - effectiveToi;
-      const rate = (compression - c.compression) / dt;
+      const rawRate = (compression - c.compression) / dt;
+      c.smoothRate += (rawRate - c.smoothRate) * 0.4;
+      const rate = c.smoothRate;
       c.compression = compression;
       c.grounded = true;
 
@@ -695,12 +718,14 @@ export class Robot {
 
         if (c.kind === "left") {
           loadLeftNmSum += (jAlong / dt) * c.castRadius;
+          gripCapLeftNmSum += c.tireSpec.peakGrip * surfaceGrip * load * c.castRadius;
           speedLeftRad += vAlong / Math.max(0.005, c.castRadius);
           leftCount++;
           slipSum += Math.abs(c.slip);
           slipN++;
         } else if (c.kind === "right") {
           loadRightNmSum += (jAlong / dt) * c.castRadius;
+          gripCapRightNmSum += c.tireSpec.peakGrip * surfaceGrip * load * c.castRadius;
           speedRightRad += vAlong / Math.max(0.005, c.castRadius);
           rightCount++;
           slipSum += Math.abs(c.slip);
@@ -737,9 +762,11 @@ export class Robot {
       this.body.applyTorqueImpulse({ x: 0, y: totalScrubY, z: 0 }, false);
     }
 
-    // Save reaction torque & actual wheel rim speeds for next 960 Hz motor substep
+    // Save reaction torque, static traction capacity & actual wheel rim speeds for next 960 Hz motor substep
     this.lastLoadLeftNm = loadLeftNmSum;
     this.lastLoadRightNm = loadRightNmSum;
+    this.lastGripCapLeftNm = gripCapLeftNmSum;
+    this.lastGripCapRightNm = gripCapRightNmSum;
     if (leftCount > 0 && rightCount > 0) {
       this.lastWheelSpeedLeftRad = speedLeftRad / leftCount;
       this.lastWheelSpeedRightRad = speedRightRad / rightCount;
@@ -955,6 +982,49 @@ export class Robot {
       wheelR.rotation.y = -right * DEG;
     };
   }
+
+  /** Soft radial ambient-occlusion contact shadow under the chassis to visually ground the robot on the mat. */
+  private addContactShadow() {
+    if (typeof document === "undefined") return;
+    const tex = contactShadowTexture();
+    const L = Math.max(0.14, this.cfg.bodyLength * 1.25);
+    const W = Math.max(0.14, (this.cfg.axleTrack + this.cfg.wheelWidth) * 1.28);
+    const centerX = this.cfg.bodyFrontOffset - this.cfg.bodyLength * 0.5;
+    const mesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(L, W),
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.44,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(centerX, 0.0012, 0);
+    mesh.renderOrder = 1;
+    mesh.userData.decal = true;
+    this.object.add(mesh);
+  }
+}
+
+let cachedContactTex: THREE.CanvasTexture | null = null;
+function contactShadowTexture(): THREE.CanvasTexture {
+  if (cachedContactTex) return cachedContactTex;
+  const size = 128;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const g = c.getContext("2d")!;
+  const grad = g.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size * 0.48);
+  grad.addColorStop(0, "rgba(0,0,0,0.85)");
+  grad.addColorStop(0.55, "rgba(0,0,0,0.38)");
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  cachedContactTex = new THREE.CanvasTexture(c);
+  return cachedContactTex;
 }
 
 function quatY(theta: number) {

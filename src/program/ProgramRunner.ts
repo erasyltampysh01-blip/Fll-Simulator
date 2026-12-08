@@ -57,7 +57,10 @@ export class ProgramRunner {
   /** Simulated seconds since the program started. */
   time = 0;
   log: LogLine[] = [];
+  /** Currently executing Scratch block ID (when running a block-compiled program). */
+  activeBlockId: string | null = null;
   onChange: () => void = () => {};
+  onStep: (blockId: string | null) => void = () => {};
 
   private waiters: Waiter[] = [];
   private motions = new Map<string, Motion>();
@@ -94,6 +97,8 @@ export class ProgramRunner {
     this.state = "running";
     this.time = 0;
     this.log = [];
+    this.activeBlockId = null;
+    this.onStep(null);
     this.settings = { speed: 300, turnRate: 150, useGyro: false };
     const d = this.robot().drive;
     this.encOffset = { left: d.left.angle, right: d.right.angle };
@@ -126,6 +131,8 @@ export class ProgramRunner {
         if (id !== this.runId || this.state !== "running") return;
         this.halt();
         this.state = "done";
+        this.activeBlockId = null;
+        this.onStep(null);
         this.push("info", `✓ ${this.time.toFixed(2)} s`);
       },
       (e) => this.fail(e, id, code),
@@ -138,6 +145,8 @@ export class ProgramRunner {
     if (this.state !== "running") return;
     this.runId++;
     this.state = "stopped";
+    this.activeBlockId = null;
+    this.onStep(null);
     this.halt();
     for (const w of this.waiters.splice(0)) w.reject(new StopSignal());
     if (report) this.push("info", `■ ${this.time.toFixed(2)} s`);
@@ -209,6 +218,8 @@ export class ProgramRunner {
     if (id !== this.runId || e instanceof StopSignal) return;
     this.runId++;
     this.state = "error";
+    this.activeBlockId = null;
+    this.onStep(null);
     this.halt();
     for (const w of this.waiters.splice(0)) w.reject(new StopSignal());
     this.push("err", describeError(e, code.split(/\n/).length));
@@ -308,16 +319,23 @@ export class ProgramRunner {
         const target = self.mmToDeg(Number(mm));
         const vmax = Math.min(maxDeg(), self.mmToDeg(Math.abs(speed ?? self.settings.speed)));
         const gyro = self.settings.useGyro;
+        let stalled = 0;
+        let prevProg = 0;
         return self.startMotion(
           id,
           "drive",
           self.drivePorts(),
-          () => {
+          (dt) => {
             const e = enc();
             const progress = (e.left - e0.left + (e.right - e0.right)) / 2;
             const remaining = target - progress;
             if (Math.abs(remaining) < 0.6) return true;
             const s = Math.sign(remaining) * Math.min(vmax, brakeSpeed(Math.abs(remaining)) + 8);
+            // Physical stall detection (e.g., robot squared squarely against a border wall)
+            const speedDeg = Math.abs(progress - prevProg) / Math.max(1e-5, dt);
+            prevProg = progress;
+            stalled = speedDeg < 12 && Math.abs(s) > 45 ? stalled + dt : 0;
+            if (stalled > 1.35) return true;
             // Keep straight: wheel angle difference, or the gyro heading.
             const err = gyro ? -(yaw() - y0) * wheelRatio() : e.right - e0.right - (e.left - e0.left);
             const corr = Math.max(-vmax * 0.3, Math.min(vmax * 0.3, err * 6));
@@ -652,6 +670,14 @@ export class ProgramRunner {
         self.push("out", args.map(fmt).join(" "));
       },
       __loop: check,
+      __step(blockId: string) {
+        check();
+        const next = typeof blockId === "string" ? blockId : null;
+        if (self.activeBlockId !== next) {
+          self.activeBlockId = next;
+          self.onStep(next);
+        }
+      },
     };
   }
 }

@@ -67,8 +67,14 @@ export class Motor {
   }
 
   /** Substep electromechanical update (called by Robot at 960 Hz or standalone at 240 Hz). */
-  update(dt: number, busVoltageV = 8.4 * this.powerScale, loadTorqueNm = 0, wheelSpeedRad?: number, coupled = false) {
-    this.phys.step(dt, busVoltageV, loadTorqueNm, wheelSpeedRad, coupled);
+  update(
+    dt: number,
+    busVoltageV = 8.4 * this.powerScale,
+    loadTorqueNm = 0,
+    wheelSpeedRad?: number,
+    tireGripTorqueCapNm?: number,
+  ) {
+    this.phys.step(dt, busVoltageV, loadTorqueNm, wheelSpeedRad, tireGripTorqueCapNm);
   }
 
   reset() {
@@ -106,6 +112,9 @@ export class DriveSim {
   private readonly rng: SeededRNG;
   private slipL = 1;
   private slipR = 1;
+  /** Smoothly correlated Ornstein-Uhlenbeck tire micro-slip noise (eliminates 240 Hz white-noise jitter!). */
+  private smoothNoiseL = 0;
+  private smoothNoiseR = 0;
   private gyroBias = 0;
   private gyroYaw = 0; // degrees, clockwise positive (like real hubs)
   private omega = 0; // rad/s, actual
@@ -175,6 +184,8 @@ export class DriveSim {
     wheelSpeedLeftRad?: number,
     wheelSpeedRightRad?: number,
     extraCurrentA = 0,
+    gripCapLeftNm?: number,
+    gripCapRightNm?: number,
   ): DriveTarget {
     const substeps = 4;
     const subDt = dt / substeps;
@@ -183,21 +194,35 @@ export class DriveSim {
 
     for (let i = 0; i < substeps; i++) {
       const vBus = this.battery.voltageV;
-      // Only couple output shaft when wheel speed is provided (real physical feedback)
       const coupled = wheelSpeedLeftRad !== undefined && wheelSpeedRightRad !== undefined;
-      this.left.update(subDt, vBus, loadLeftNm * Math.abs(gL), coupled ? wheelSpeedLeftRad! / gL : undefined, coupled);
-      this.right.update(subDt, vBus, loadRightNm * Math.abs(gR), coupled ? wheelSpeedRightRad! / gR : undefined, coupled);
+      this.left.update(
+        subDt,
+        vBus,
+        loadLeftNm * Math.abs(gL),
+        coupled ? wheelSpeedLeftRad! / gL : undefined,
+        gripCapLeftNm !== undefined ? gripCapLeftNm * Math.abs(gL) : undefined,
+      );
+      this.right.update(
+        subDt,
+        vBus,
+        loadRightNm * Math.abs(gR),
+        coupled ? wheelSpeedRightRad! / gR : undefined,
+        gripCapRightNm !== undefined ? gripCapRightNm * Math.abs(gR) : undefined,
+      );
       const iSum = Math.abs(this.left.currentA) + Math.abs(this.right.currentA) + Math.abs(extraCurrentA);
       this.battery.update(iSum, subDt);
     }
 
     const r = this.cfg.wheelDiameter / 2;
     const n = this.wheelNoisePercent / 100;
-    // Output shaft speed (accounts for gear ratio & backlash engagement)
-    const wOutL = this.left.phys.inBacklash ? 0 : this.left.phys.rotorSpeedRad * gL;
-    const wOutR = this.right.phys.inBacklash ? 0 : this.right.phys.rotorSpeedRad * gR;
-    const vl = wOutL * r * this.slipL * (1 + this.rng.signed() * n);
-    const vr = wOutR * r * this.slipR * (1 + this.rng.signed() * n);
+    // Temporally correlated low-pass slip fluctuation (tau = 0.08 s): realistic surface variation without 240 Hz hammer jitter
+    const alphaNoise = 1 - Math.exp(-dt / 0.08);
+    this.smoothNoiseL += (this.rng.signed() * n - this.smoothNoiseL) * alphaNoise;
+    this.smoothNoiseR += (this.rng.signed() * n - this.smoothNoiseR) * alphaNoise;
+    const wOutL = this.left.phys.outputSpeedRad * gL;
+    const wOutR = this.right.phys.outputSpeedRad * gR;
+    const vl = wOutL * r * this.slipL * (1 + this.smoothNoiseL);
+    const vr = wOutR * r * this.slipR * (1 + this.smoothNoiseR);
     return { left: vl, right: vr, v: (vl + vr) / 2, omega: (vr - vl) / this.cfg.axleTrack };
   }
 
@@ -229,6 +254,8 @@ export class DriveSim {
     this.pose = { ...pose };
     this.gyroYaw = 0;
     this.omega = 0;
+    this.smoothNoiseL = 0;
+    this.smoothNoiseR = 0;
     this.randomizeImperfections();
   }
 }

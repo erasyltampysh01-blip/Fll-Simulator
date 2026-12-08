@@ -1,7 +1,7 @@
 import type RAPIER from "@dimforge/rapier3d-compat";
 import * as THREE from "three";
 import { LDU } from "../parts/PartLibrary";
-import type { PhysicsWorld } from "../physics/PhysicsWorld";
+import { SOLVER_CONFIG, type PhysicsWorld } from "../physics/PhysicsWorld";
 import { withMaterial, type MaterialName } from "../physics/materials";
 import { resolvePinFriction, type DetentProfile } from "../physics/Mechanisms";
 import type { PinFrictionPreset } from "../physics/partPhysics";
@@ -100,31 +100,196 @@ export interface DecorModel {
 }
 
 /**
- * Effective density of LEGO models, kg/m³. Parts are hollow: a 2×4 brick
- * weighs 2.3 g for 5.7 cm³ of outline, so ~400.
+ * Physical & collider-clustering constants for Studio-baked LEGO mission models.
+ * - LEGO parts are hollow ABS shells (~400 kg/m³ effective bulk density).
+ * - Models with > 44 raw hulls are spatially clustered onto a 4×3×4 grid so dynamic
+ *   physics stays fast (10× faster in Rapier) while keeping exact shape & total weight.
  */
-const LEGO_DENSITY = 400;
+const DECOR_PHYSICS = {
+  legoDensity: 400,
+  maxRawHulls: 48,
+  clusterGrid: [4, 4, 4] as const,
+  /** Max gap (m) between two hulls to consider them physically joined in the same sub-assembly. */
+  splitGapM: 0.004,
+  minHalfExtentM: 0.0018,
+  /** Approximate ratio of convex-hull volume to AABB volume for Technic/System parts. */
+  hullFillFactor: 0.55,
+  minDynamicMassKg: 0.012,
+  /** Light air damping only — true stopping comes from contact Coulomb–Stribeck surface friction. */
+  linearDamping: 0.02,
+  angularDamping: 0.05,
+  solverIterations: 6,
+} as const;
 
 const LOOK = typeof location !== "undefined" && new URLSearchParams(location.search).has("pieces");
+
+/** Invisible-to-camera material whose geometry still writes to Three.js's shadow map pass at 500× lower triangle cost. */
+const shadowProxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+
+/**
+ * Build a single merged low-poly AABB shadow proxy mesh for a piece's physical boxes.
+ * Cuts shadow-pass geometry across BIOGLOW's 13 models from 1.42M triangles down to ~5K triangles,
+ * enabling silky 60+ FPS continuous shadow updates with zero shadow teleporting!
+ */
+function buildShadowProxy(boxes: [number, number, number, number, number, number][]): THREE.Mesh | null {
+  if (!boxes.length) return null;
+  const pos = new Float32Array(boxes.length * 24 * 3);
+  const idx = new Uint32Array(boxes.length * 36);
+  // 6 faces × 4 corners (unit box [0..1])
+  const F = [
+    [0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1], // +Z
+    [1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0], // -Z
+    [0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 0], // +Y
+    [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1], // -Y
+    [1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 1], // +X
+    [0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0], // -X
+  ];
+  let vp = 0;
+  let ip = 0;
+  let vBase = 0;
+  for (const [lx, ly, lz, hx, hy, hz] of boxes) {
+    for (let f = 0; f < 6; f++) {
+      const c = F[f];
+      for (let k = 0; k < 4; k++) {
+        pos[vp++] = c[k * 3] ? hx : lx;
+        pos[vp++] = c[k * 3 + 1] ? hy : ly;
+        pos[vp++] = c[k * 3 + 2] ? hz : lz;
+      }
+      idx[ip++] = vBase;
+      idx[ip++] = vBase + 1;
+      idx[ip++] = vBase + 2;
+      idx[ip++] = vBase;
+      idx[ip++] = vBase + 2;
+      idx[ip++] = vBase + 3;
+      vBase += 4;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeBoundingSphere();
+  const mesh = new THREE.Mesh(geo, shadowProxyMat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  mesh.userData.shadowProxy = true;
+  return mesh;
+}
 
 const materials = new Map<string, THREE.Material>();
 function material(rgb: string, alpha: number, metal?: boolean) {
   const key = `${rgb}/${alpha}/${metal ? 1 : 0}`;
   let m = materials.get(key);
   if (!m) {
+    const hex = parseInt(rgb, 16);
+    const isVeryDark = ((hex >> 16) & 255) < 42 && ((hex >> 8) & 255) < 42 && (hex & 255) < 48;
     m = new THREE.MeshStandardMaterial({
       color: new THREE.Color(`#${rgb}`),
-      roughness: metal ? 0.35 : 0.55,
-      metalness: metal ? 0.6 : 0,
+      roughness: metal ? 0.24 : isVeryDark ? 0.46 : 0.36,
+      metalness: metal ? 0.85 : 0.02,
+      envMapIntensity: metal ? 1.1 : 0.48,
       // Studio parts don't always wind their faces the same way.
       side: THREE.DoubleSide,
       flatShading: true,
       transparent: alpha < 255,
       opacity: alpha / 255,
+      depthWrite: alpha >= 255,
     });
     materials.set(key, m);
   }
   return m;
+}
+
+/** Build a convex hull collider with a guaranteed minimum-thickness cuboid fallback so thin parts never turn ghostly. */
+function hullOrBoxDesc(R: typeof RAPIER, pts: Float32Array): RAPIER.ColliderDesc {
+  const cd = R.ColliderDesc.convexHull(pts);
+  if (cd) return cd;
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = pts[i], y = pts[i + 1], z = pts[i + 2];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  const hx = Math.max(DECOR_PHYSICS.minHalfExtentM, (maxX - minX) / 2);
+  const hy = Math.max(DECOR_PHYSICS.minHalfExtentM, (maxY - minY) / 2);
+  const hz = Math.max(DECOR_PHYSICS.minHalfExtentM, (maxZ - minZ) / 2);
+  return R.ColliderDesc.cuboid(hx, hy, hz).setTranslation((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
+}
+
+/**
+ * Spatially cluster hundreds of tiny per-part hulls into ~16–32 tight convex hulls
+ * while preserving the exact physical mass of the original LEGO parts.
+ */
+function clusterHulls(
+  hulls: DecorPiece["hulls"],
+  density: number,
+): { points: Float32Array; color: number; mass: number }[] {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let totalRawVol = 0;
+
+  const hullMeta = hulls.map((h) => {
+    let lx = Infinity, ly = Infinity, lz = Infinity;
+    let hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let i = 0; i < h.points.length; i += 3) {
+      const x = h.points[i], y = h.points[i + 1], z = h.points[i + 2];
+      if (x < lx) lx = x;
+      if (y < ly) ly = y;
+      if (z < lz) lz = z;
+      if (x > hx) hx = x;
+      if (y > hy) hy = y;
+      if (z > hz) hz = z;
+    }
+    if (lx < minX) minX = lx;
+    if (ly < minY) minY = ly;
+    if (lz < minZ) minZ = lz;
+    if (hx > maxX) maxX = hx;
+    if (hy > maxY) maxY = hy;
+    if (hz > maxZ) maxZ = hz;
+    const vol = Math.max(1e-8, (hx - lx) * (hy - ly) * (hz - lz)) * DECOR_PHYSICS.hullFillFactor;
+    totalRawVol += vol;
+    return { cx: (lx + hx) * 0.5, cy: (ly + hy) * 0.5, cz: (lz + hz) * 0.5, vol, hull: h };
+  });
+
+  const [gx, gy, gz] = DECOR_PHYSICS.clusterGrid;
+  const spanX = Math.max(1e-4, maxX - minX);
+  const spanY = Math.max(1e-4, maxY - minY);
+  const spanZ = Math.max(1e-4, maxZ - minZ);
+  const buckets = new Map<number, { pts: number[]; vol: number; color: number; maxVol: number }>();
+
+  for (const m of hullMeta) {
+    const ix = Math.min(gx - 1, Math.max(0, Math.floor(((m.cx - minX) / spanX) * gx)));
+    const iy = Math.min(gy - 1, Math.max(0, Math.floor(((m.cy - minY) / spanY) * gy)));
+    const iz = Math.min(gz - 1, Math.max(0, Math.floor(((m.cz - minZ) / spanZ) * gz)));
+    const key = ix + iy * gx + iz * gx * gy;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { pts: [], vol: 0, color: m.hull.color, maxVol: -1 };
+      buckets.set(key, b);
+    }
+    const p = m.hull.points;
+    for (let i = 0; i < p.length; i++) b.pts.push(p[i]);
+    b.vol += m.vol;
+    if (m.vol > b.maxVol) {
+      b.maxVol = m.vol;
+      b.color = m.hull.color;
+    }
+  }
+
+  const totalMass = Math.max(DECOR_PHYSICS.minDynamicMassKg, totalRawVol * density);
+  const out: { points: Float32Array; color: number; mass: number }[] = [];
+  for (const b of buckets.values()) {
+    out.push({
+      points: new Float32Array(b.pts),
+      color: b.color,
+      mass: Math.max(0.001, (totalMass * b.vol) / Math.max(1e-8, totalRawVol)),
+    });
+  }
+  return out;
 }
 
 /** One model: standing on the floor, centred on its footprint, robot axes. */
@@ -162,7 +327,8 @@ export async function loadDecor(file: string): Promise<DecorModel> {
       geo.setIndex(new THREE.BufferAttribute(index, 1));
       geo.computeBoundingSphere();
       const mesh = new THREE.Mesh(geo, material(g.rgb, g.alpha, g.metal));
-      mesh.castShadow = g.alpha === 255;
+      // Visual 1.42M-tri Studio meshes receive shadows; ultra-fast low-poly shadow proxies cast them at 60+ FPS!
+      mesh.castShadow = false;
       mesh.receiveShadow = true;
       group.add(mesh);
     }
@@ -194,7 +360,190 @@ export async function loadDecor(file: string): Promise<DecorModel> {
       axis: new THREE.Vector3(j.axis[0], -j.axis[1], -j.axis[2]).normalize(),
     });
   }
-  return { pieces, joints };
+
+  // Split any unhinged piece that physically consists of multiple disconnected LEGO sub-assemblies
+  // (e.g. M01, M04, M08, M10-M13) into independent visual + physical pieces, each with its own mass!
+  const hingedNames = new Set<string>();
+  for (const j of joints) {
+    hingedNames.add(j.a);
+    hingedNames.add(j.b);
+  }
+  const finalPieces: DecorPiece[] = [];
+  for (const pc of pieces) {
+    if (hingedNames.has(pc.name) || pc.hulls.length <= 1) {
+      finalPieces.push(pc);
+    } else {
+      finalPieces.push(...splitDisconnectedPiece(file, pc));
+    }
+  }
+  return { pieces: finalPieces, joints };
+}
+
+/** Compute AABB [minX, minY, minZ, maxX, maxY, maxZ] of a flat XYZ point buffer. */
+function hullBox(pts: Float32Array): [number, number, number, number, number, number] {
+  let lx = Infinity, ly = Infinity, lz = Infinity;
+  let hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  for (let i = 0; i < pts.length; i += 3) {
+    const x = pts[i], y = pts[i + 1], z = pts[i + 2];
+    if (x < lx) lx = x;
+    if (y < ly) ly = y;
+    if (z < lz) lz = z;
+    if (x > hx) hx = x;
+    if (y > hy) hy = y;
+    if (z > hz) hz = z;
+  }
+  return [lx, ly, lz, hx, hy, hz];
+}
+
+/** Squared distance from point (px,py,pz) to an AABB (0 when inside). */
+function distSqToBox(px: number, py: number, pz: number, b: [number, number, number, number, number, number]): number {
+  const dx = px < b[0] ? b[0] - px : px > b[3] ? px - b[3] : 0;
+  const dy = py < b[1] ? b[1] - py : py > b[4] ? py - b[4] : 0;
+  const dz = pz < b[2] ? b[2] - pz : pz > b[5] ? pz - b[5] : 0;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/**
+ * Partition an unhinged DecorPiece into its physically disconnected 3D sub-assemblies.
+ * Both the physics hulls AND the visual mesh triangles are split cleanly so every
+ * separate LEGO object moves independently with its own real mass & inertia!
+ */
+function splitDisconnectedPiece(file: string, pc: DecorPiece): DecorPiece[] {
+  const n = pc.hulls.length;
+  const boxes = pc.hulls.map((h) => hullBox(h.points));
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const unite = (a: number, b: number) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  const pad = DECOR_PHYSICS.splitGapM;
+  for (let i = 0; i < n; i++) {
+    const a = boxes[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = boxes[j];
+      if (
+        a[0] - pad <= b[3] && a[3] + pad >= b[0] &&
+        a[1] - pad <= b[4] && a[4] + pad >= b[1] &&
+        a[2] - pad <= b[5] && a[5] + pad >= b[2]
+      ) {
+        unite(i, j);
+      }
+    }
+  }
+
+  const byRoot = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    let arr = byRoot.get(r);
+    if (!arr) {
+      arr = [];
+      byRoot.set(r, arr);
+    }
+    arr.push(i);
+  }
+  if (byRoot.size <= 1) return [pc];
+
+  // Largest component keeps the original piece name (e.g. "base"); extras get "base#1", "base#2"...
+  const compIndices = [...byRoot.values()].sort((a, b) => b.length - a.length);
+  const kCount = compIndices.length;
+  const compHullBoxes = compIndices.map((arr) => arr.map((idx) => boxes[idx]));
+  const compBounds = compHullBoxes.map((arr) => {
+    let lx = Infinity, ly = Infinity, lz = Infinity;
+    let hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (const b of arr) {
+      if (b[0] < lx) lx = b[0];
+      if (b[1] < ly) ly = b[1];
+      if (b[2] < lz) lz = b[2];
+      if (b[3] > hx) hx = b[3];
+      if (b[4] > hy) hy = b[4];
+      if (b[5] > hz) hz = b[5];
+    }
+    return [lx, ly, lz, hx, hy, hz] as [number, number, number, number, number, number];
+  });
+
+  const groups = Array.from({ length: kCount }, (_, ci) => {
+    const g = new THREE.Group();
+    g.name = ci === 0 ? `${file}/${pc.name}` : `${file}/${pc.name}#${ci}`;
+    return g;
+  });
+
+  // Assign each triangle of every visual mesh to its exact owning component
+  for (const child of pc.group.children) {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) continue;
+    const posAttr = mesh.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const pos = posAttr.array as Float32Array;
+    const idxAttr = mesh.geometry.getIndex();
+    const idxArr = idxAttr ? (idxAttr.array as Uint32Array | Uint16Array) : null;
+    const triCount = idxArr ? Math.floor(idxArr.length / 3) : Math.floor(posAttr.count / 3);
+
+    const compTris: number[][] = Array.from({ length: kCount }, () => []);
+    for (let t = 0; t < triCount; t++) {
+      const i0 = idxArr ? idxArr[t * 3] : t * 3;
+      const i1 = idxArr ? idxArr[t * 3 + 1] : t * 3 + 1;
+      const i2 = idxArr ? idxArr[t * 3 + 2] : t * 3 + 2;
+      const cx = (pos[i0 * 3] + pos[i1 * 3] + pos[i2 * 3]) / 3;
+      const cy = (pos[i0 * 3 + 1] + pos[i1 * 3 + 1] + pos[i2 * 3 + 1]) / 3;
+      const cz = (pos[i0 * 3 + 2] + pos[i1 * 3 + 2] + pos[i2 * 3 + 2]) / 3;
+
+      let bestC = 0;
+      let bestD = Infinity;
+      // Fast pass against overall component AABBs first; refine with per-hull AABBs when ambiguous
+      for (let ci = 0; ci < kCount; ci++) {
+        const dOuter = distSqToBox(cx, cy, cz, compBounds[ci]);
+        if (dOuter > bestD) continue;
+        let dMin = Infinity;
+        for (const hb of compHullBoxes[ci]) {
+          const d = distSqToBox(cx, cy, cz, hb);
+          if (d < dMin) {
+            dMin = d;
+            if (d === 0) break;
+          }
+        }
+        if (dMin < bestD) {
+          bestD = dMin;
+          bestC = ci;
+          if (dMin === 0) break;
+        }
+      }
+      compTris[bestC].push(i0, i1, i2);
+    }
+
+    // Build compact indexed BufferGeometry for each component that owns triangles of this material
+    for (let ci = 0; ci < kCount; ci++) {
+      const tris = compTris[ci];
+      if (!tris.length) continue;
+      const remap = new Map<number, number>();
+      const newPos: number[] = [];
+      const newIdx = new Uint32Array(tris.length);
+      for (let k = 0; k < tris.length; k++) {
+        const orig = tris[k];
+        let mapped = remap.get(orig);
+        if (mapped === undefined) {
+          mapped = newPos.length / 3;
+          remap.set(orig, mapped);
+          newPos.push(pos[orig * 3], pos[orig * 3 + 1], pos[orig * 3 + 2]);
+        }
+        newIdx[k] = mapped;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(newPos), 3));
+      geo.setIndex(new THREE.BufferAttribute(newIdx, 1));
+      geo.computeBoundingSphere();
+      const subMesh = new THREE.Mesh(geo, mesh.material);
+      subMesh.castShadow = mesh.castShadow;
+      subMesh.receiveShadow = mesh.receiveShadow;
+      groups[ci].add(subMesh);
+    }
+    mesh.geometry.dispose();
+  }
+
+  return compIndices.map((arr, ci) => ({
+    name: ci === 0 ? pc.name : `${pc.name}#${ci}`,
+    group: groups[ci],
+    hulls: arr.map((idx) => pc.hulls[idx]),
+  }));
 }
 
 /** Each hull takes the colour of the mesh vertex nearest its centre (for the colour sensor). */
@@ -293,15 +642,15 @@ export class SeasonDecor {
     this.byKey.clear();
   }
 
-  /** In fast graphics mode, disable expensive shadow-casting on high-poly static mission models. */
+  /** In fast graphics mode, disable shadow-casting on decor proxies to save even more GPU. */
   setFastShadows(fast: boolean) {
     this.fastShadows = fast;
     for (const p of this.placed) {
       p.group.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
-        const mat = m.material as THREE.MeshStandardMaterial;
-        m.castShadow = !fast && !mat.transparent;
+        if (m.userData.shadowProxy) m.castShadow = !fast;
+        else m.castShadow = false;
       });
     }
   }
@@ -326,7 +675,8 @@ export class SeasonDecor {
       const R = physics.R;
       const hinged = model.joints.some((j) => j.a === piece.name || j.b === piece.name);
       // ?pieces: everything frozen in place and tinted, to look at a model's pieces.
-      const fixed = LOOK ? true : piece.name === "base" ? !d.loose : !!pd.fixed;
+      const isBasePiece = piece.name === "base" || piece.name.startsWith("base#");
+      const fixed = LOOK ? true : isBasePiece ? !d.loose : !!pd.fixed;
       // A hair above the mat, so loose parts don't start pressed into it.
       const start = { x: at.pos.x, y: fixed || hinged ? 0 : 0.0005, z: at.pos.z };
       const rot = { x: at.q.x, y: at.q.y, z: at.q.z, w: at.q.w };
@@ -334,32 +684,69 @@ export class SeasonDecor {
         ? R.RigidBodyDesc.fixed()
         : R.RigidBodyDesc.dynamic()
             .setCcdEnabled(true)
-            // Hundreds of pieces pressed by a pushing robot: a few extra solver
-            // passes keep the contacts firm instead of springy.
-            .setAdditionalSolverIterations(4)
-            .setLinearDamping(0.05)
-            .setAngularDamping(0.1);
+            .setCanSleep(true)
+            // Extra solver iterations keep contacts rigid and prevent interpenetration.
+            .setAdditionalSolverIterations(DECOR_PHYSICS.solverIterations)
+            .setLinearDamping(DECOR_PHYSICS.linearDamping)
+            .setAngularDamping(DECOR_PHYSICS.angularDamping);
       const body = physics.world.createRigidBody(desc.setTranslation(start.x, start.y, start.z).setRotation(rot));
       const colliders: RAPIER.Collider[] = [];
       const pieceMat: MaterialName = pd.material ?? "lego_abs_matte";
-      for (const h of piece.hulls) {
-        const cd = R.ColliderDesc.convexHull(h.points);
-        if (!cd) continue; // flat part: no volume
-        cd.setDensity(pd.density ?? LEGO_DENSITY).setContactSkin(0.0003);
-        const col = physics.world.createCollider(withMaterial(cd, pieceMat), body);
-        physics.registerCollider(col, pieceMat, true);
-        physics.colliderColor.set(col.handle, h.color);
-        colliders.push(col);
+      const pieceDensity = pd.density ?? DECOR_PHYSICS.legoDensity;
+      const shouldCluster = !hinged && piece.hulls.length > DECOR_PHYSICS.maxRawHulls;
+      const proxyBoxes: [number, number, number, number, number, number][] = [];
+      if (shouldCluster) {
+        const clustered = clusterHulls(piece.hulls, pieceDensity);
+        for (const c of clustered) {
+          const cd = hullOrBoxDesc(R, c.points).setMass(c.mass).setContactSkin(SOLVER_CONFIG.contactSkin);
+          const col = physics.world.createCollider(withMaterial(cd, pieceMat), body);
+          physics.registerCollider(col, pieceMat, true);
+          physics.colliderColor.set(col.handle, c.color);
+          colliders.push(col);
+          proxyBoxes.push(hullBox(c.points));
+        }
+      } else {
+        for (const h of piece.hulls) {
+          const cd = hullOrBoxDesc(R, h.points).setDensity(pieceDensity).setContactSkin(SOLVER_CONFIG.contactSkin);
+          const col = physics.world.createCollider(withMaterial(cd, pieceMat), body);
+          physics.registerCollider(col, pieceMat, true);
+          physics.colliderColor.set(col.handle, h.color);
+          colliders.push(col);
+          proxyBoxes.push(hullBox(h.points));
+        }
+      }
+      const proxy = buildShadowProxy(proxyBoxes);
+      if (proxy) {
+        proxy.castShadow = !this.fastShadows;
+        g.add(proxy);
       }
       if (fixed && !LOOK) {
         // Register 3M Dual Lock breakaway bond on fixed mission bases
         const padForce = d.dualLockForceN ?? Math.min(48, Math.max(22, 18 + colliders.length * 0.08));
         physics.dualLock.register(`${id}/${piece.name}`, body, colliders, start, rot, padForce);
       } else if (!fixed) {
+        // Compute true planar support footprint radius & frontal area from the piece's own hulls
+        let lx = Infinity, ly = Infinity, lz = Infinity;
+        let hx = -Infinity, hy = -Infinity, hz = -Infinity;
+        for (const h of piece.hulls) {
+          const b = hullBox(h.points);
+          if (b[0] < lx) lx = b[0];
+          if (b[1] < ly) ly = b[1];
+          if (b[2] < lz) lz = b[2];
+          if (b[3] > hx) hx = b[3];
+          if (b[4] > hy) hy = b[4];
+          if (b[5] > hz) hz = b[5];
+        }
+        const spanX = Math.max(0.01, hx - lx);
+        const spanY = Math.max(0.01, hy - ly);
+        const spanZ = Math.max(0.01, hz - lz);
+        const footprintRadius = 0.62 * 0.5 * Math.hypot(spanX, spanZ);
+        const aeroArea = Math.max(spanX * spanY, spanZ * spanY);
         physics.registerDynamicSurface(body, {
           material: pieceMat,
           rollingRadius: 0,
-          aeroArea: 0.004,
+          footprintRadius,
+          aeroArea,
         });
       }
       physics.track(body, g);

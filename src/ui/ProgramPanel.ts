@@ -4,14 +4,36 @@ import type { ProgramRunner } from "../program/ProgramRunner";
 import type { RobotSensors } from "../robot/Sensors";
 import type { Robot } from "../robot/Robot";
 import { PORTS, type Port } from "../editor/design";
+import { CHAMPION_PRACTICE_CODE } from "../program/championProgram";
+import { buildBioglowFullScratch } from "../program/scratchAutopilots";
+import {
+  cloneProgram,
+  compileBlocksToJs,
+  SCRATCH_PRESETS,
+  type BlockProgram,
+} from "../program/blocks";
+import { ScratchEditor } from "./ScratchEditor";
 
-const STORAGE_KEY = "hubPrograms.v1";
+const STORAGE_KEY = "hubPrograms.v2";
+const LEGACY_KEY = "hubPrograms.v1";
 const OLD_KEY = "robotProgram.v1";
 const WIDTH_KEY = "programPanelWidth";
+const DEFAULT_BLOCKS_WIDTH = 520;
+const DEFAULT_JS_WIDTH = 360;
 /** Program slots on the hub, like the SPIKE hub's. */
 const SLOTS = 5;
 
+export type EditorMode = "blocks" | "js";
+
 const EXAMPLES: { key: StringKey; code: string }[] = [
+  {
+    key: "pg_ex_bioglow",
+    code: compileBlocksToJs(buildBioglowFullScratch()),
+  },
+  {
+    key: "pg_ex_champion",
+    code: CHAMPION_PRACTICE_CODE,
+  },
   {
     key: "pg_ex_basic",
     code: `// Программа на хабе. Запуск — ▶ или Ctrl+Enter, стоп — Esc.
@@ -119,6 +141,8 @@ const REFERENCE: [string, string, string][] = [
 export interface HubProgramStore {
   current: number;
   slots: string[];
+  modes?: EditorMode[];
+  blocks?: (BlockProgram | null)[];
 }
 
 export interface BatchTestReport {
@@ -149,7 +173,9 @@ export class ProgramPanel {
   private runBtn!: HTMLButtonElement;
   private stopBtn!: HTMLButtonElement;
   private batchBtn!: HTMLButtonElement;
+  private scratchEditor: ScratchEditor | null = null;
   private store: HubProgramStore;
+  private customWidth = false;
   private batchRunning = false;
   private lastLogLen = -1;
   private lastLog: unknown = null;
@@ -168,10 +194,40 @@ export class ProgramPanel {
     stage.appendChild(this.root);
     this.store = load();
     const w = Number(localStorage.getItem(WIDTH_KEY));
-    if (w >= 280 && w <= 900) this.root.style.width = `${w}px`;
+    if (w >= 280 && w <= 960) {
+      this.customWidth = true;
+      this.root.style.width = `${w}px`;
+    }
     this.render();
     onLangChange(() => this.render());
     runner.onChange = () => this.refresh();
+    runner.onStep = (blockId) => this.scratchEditor?.setActiveBlock(blockId);
+  }
+
+  /** Load a Scratch preset by id into the active slot, switch to Blocks mode, and optionally run it. */
+  loadScratchPresetById(presetId: string, andRun = false): boolean {
+    const preset = SCRATCH_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return false;
+    this.ensureArrays();
+    const prog = preset.build();
+    this.store.blocks![this.store.current] = prog;
+    this.store.slots[this.store.current] = compileBlocksToJs(prog);
+    this.store.modes![this.store.current] = "blocks";
+    this.save();
+    this.render();
+    if (andRun) this.run();
+    return true;
+  }
+
+  /** Put plain JavaScript into the current slot (js mode) and optionally run it. */
+  loadCodeAndRun(code: string, andRun = false): void {
+    this.ensureArrays();
+    this.store.blocks![this.store.current] = null;
+    this.store.slots[this.store.current] = code;
+    this.store.modes![this.store.current] = "js";
+    this.save();
+    this.render();
+    if (andRun) this.run();
   }
 
   setVisible(on: boolean) {
@@ -179,27 +235,70 @@ export class ProgramPanel {
     this.root.classList.toggle("hidden", !on);
   }
 
-  /** Export all hub slots for project save. */
+  /** Export all hub slots (including Scratch block trees and modes) for project save. */
   exportStore(): HubProgramStore {
-    return { current: this.store.current, slots: [...this.store.slots] };
+    return {
+      current: this.store.current,
+      slots: [...this.store.slots],
+      modes: [...(this.store.modes ?? defaultModes())],
+      blocks: (this.store.blocks ?? defaultBlocks()).map((b) => (b ? cloneProgram(b) : null)),
+    };
   }
 
   /** Restore hub slots from a project or .hub.json file. */
   importStore(next: HubProgramStore) {
     const slots = Array.from({ length: SLOTS }, (_, i) => String(next.slots?.[i] ?? ""));
-    this.store = { current: Math.min(SLOTS - 1, Math.max(0, Number(next.current) || 0)), slots };
+    const modes: EditorMode[] = Array.from({ length: SLOTS }, (_, i) =>
+      next.modes?.[i] === "blocks" || next.modes?.[i] === "js" ? next.modes[i] : next.blocks?.[i] ? "blocks" : "js",
+    );
+    const blocks: (BlockProgram | null)[] = Array.from({ length: SLOTS }, (_, i) =>
+      next.blocks?.[i] ? cloneProgram(next.blocks[i]!) : null,
+    );
+    this.store = {
+      current: Math.min(SLOTS - 1, Math.max(0, Number(next.current) || 0)),
+      slots,
+      modes,
+      blocks,
+    };
     this.save();
     this.render();
   }
 
-  /** Load a single .js file into the active slot. */
+  /** Load a single .js file into the active slot and switch it to JS mode. */
   importCode(code: string) {
     this.store.slots[this.store.current] = code;
+    this.ensureArrays();
+    this.store.modes![this.store.current] = "js";
     this.save();
     this.render();
+  }
+
+  private ensureArrays() {
+    if (!this.store.modes || this.store.modes.length < SLOTS) {
+      this.store.modes = Array.from({ length: SLOTS }, (_, i) => this.store.modes?.[i] ?? "blocks");
+    }
+    if (!this.store.blocks || this.store.blocks.length < SLOTS) {
+      this.store.blocks = Array.from({ length: SLOTS }, (_, i) => this.store.blocks?.[i] ?? null);
+    }
+  }
+
+  private get mode(): EditorMode {
+    this.ensureArrays();
+    return this.store.modes![this.store.current] ?? "blocks";
+  }
+
+  private get currentBlocks(): BlockProgram {
+    this.ensureArrays();
+    let b = this.store.blocks![this.store.current];
+    if (!b) {
+      b = { version: 1, name: `${t("pg_slot")} ${this.store.current + 1}`, blocks: [] };
+      this.store.blocks![this.store.current] = b;
+    }
+    return b;
   }
 
   private get source() {
+    if (this.mode === "blocks") return compileBlocksToJs(this.currentBlocks);
     return this.store.slots[this.store.current] ?? "";
   }
 
@@ -211,23 +310,46 @@ export class ProgramPanel {
     }
   }
 
+  private applyPanelWidth() {
+    if (this.customWidth) return;
+    const target = this.mode === "blocks" ? DEFAULT_BLOCKS_WIDTH : DEFAULT_JS_WIDTH;
+    this.root.style.width = `${Math.min(target, window.innerWidth - 20)}px`;
+  }
+
   private render() {
+    this.ensureArrays();
+    const isBlocks = this.mode === "blocks";
+    this.root.classList.toggle("mode-blocks", isBlocks);
+    this.applyPanelWidth();
     const scroll = this.root.querySelector("textarea")?.scrollTop ?? 0;
+    const lang = getLang();
+
     this.root.innerHTML = `
       <div class="prog-resize" title="${t("pg_resize")}"></div>
       <div class="prog-head">
-        <span class="ed-title">${t("pg_hub")}</span>
+        <div class="prog-mode" role="tablist">
+          <button type="button" class="pm-btn${isBlocks ? " on" : ""}" data-pm="blocks">🧩 ${t("pg_modeBlocks")}</button>
+          <button type="button" class="pm-btn${!isBlocks ? " on" : ""}" data-pm="js">&lt;/&gt; ${t("pg_modeJs")}</button>
+        </div>
         <div class="prog-slots" role="tablist" aria-label="${t("pg_slots")}">
           ${this.store.slots
-            .map(
-              (c, i) =>
-                `<button class="prog-slot${i === this.store.current ? " on" : ""}${c.trim() ? " full" : ""}" data-slot="${i}" title="${t("pg_slot")} ${i + 1}${c.trim() ? ": " + escapeHtml(title(c)) : ""}">${i + 1}</button>`,
-            )
+            .map((c, i) => {
+              const m = this.store.modes![i];
+              const blk = this.store.blocks![i];
+              const hasContent = m === "blocks" ? (blk?.blocks.length ?? 0) > 0 : !!c.trim();
+              const tipName = m === "blocks" ? (blk?.name ?? "") : title(c);
+              return `<button class="prog-slot${i === this.store.current ? " on" : ""}${hasContent ? " full" : ""}" data-slot="${i}" title="${t("pg_slot")} ${i + 1}${tipName ? ": " + escapeHtml(tipName) : ""}">${i + 1}</button>`;
+            })
             .join("")}
         </div>
         <select class="prog-ex" aria-label="${t("pg_examples")}">
           <option value="">${t("pg_examples")}…</option>
-          ${EXAMPLES.map((e, i) => `<option value="${i}">${t(e.key)}</option>`).join("")}
+          <optgroup label="${t("pg_grpBlocks")}">
+            ${SCRATCH_PRESETS.map((p, i) => `<option value="sc:${i}">${escapeHtml(lang === "kk" ? p.kk : p.ru)}</option>`).join("")}
+          </optgroup>
+          <optgroup label="${t("pg_grpJs")}">
+            ${EXAMPLES.map((e, i) => `<option value="js:${i}">${t(e.key)}</option>`).join("")}
+          </optgroup>
         </select>
         <button class="panel-x" data-prog-act="import" title="${t("pg_import")}" aria-label="${t("pg_import")}">${icon("open")}</button>
         <button class="panel-x" data-prog-act="export" title="${t("pg_export")}" aria-label="${t("pg_export")}">${icon("save")}</button>
@@ -235,7 +357,8 @@ export class ProgramPanel {
         <button class="panel-x" data-panel-close="program" title="${t("ui_close")} (2)" aria-label="${t("ui_close")}">${icon("close")}</button>
       </div>
       <div class="prog-ports" title="${t("pg_portsTip")}"></div>
-      <div class="prog-code">
+      <div class="prog-scratch-host${isBlocks ? "" : " hidden"}"></div>
+      <div class="prog-code${isBlocks ? " hidden" : ""}">
         <pre class="prog-gutter" aria-hidden="true"></pre>
         <textarea spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="${t("pg_title")}"></textarea>
       </div>
@@ -246,13 +369,14 @@ export class ProgramPanel {
         <span class="prog-status"></span>
       </div>
       <div class="prog-log" aria-live="polite"></div>
-      <details class="prog-ref">
+      <details class="prog-ref${isBlocks ? " hidden" : ""}">
         <summary>${t("pg_ref")}</summary>
         <div class="prog-ref-list">
-          ${REFERENCE.map(([c, ru, kk]) => `<code>${escapeHtml(c)}</code><span>${getLang() === "kk" ? kk : ru}</span>`).join("")}
+          ${REFERENCE.map(([c, ru, kk]) => `<code>${escapeHtml(c)}</code><span>${lang === "kk" ? kk : ru}</span>`).join("")}
         </div>
       </details>
     `;
+
     this.code = this.root.querySelector("textarea")!;
     this.gutter = this.root.querySelector(".prog-gutter")!;
     this.logEl = this.root.querySelector(".prog-log")!;
@@ -264,6 +388,51 @@ export class ProgramPanel {
     this.code.value = this.source;
     this.code.scrollTop = scroll;
     this.updateGutter();
+
+    // Mount Scratch visual block editor when in blocks mode
+    const scratchHost = this.root.querySelector<HTMLElement>(".prog-scratch-host")!;
+    if (isBlocks) {
+      const prog = this.currentBlocks;
+      this.scratchEditor = new ScratchEditor(prog, {
+        onChange: (updated) => {
+          this.store.blocks![this.store.current] = updated;
+          const compiled = compileBlocksToJs(updated);
+          this.store.slots[this.store.current] = compiled;
+          this.code.value = compiled;
+          this.save();
+          this.root
+            .querySelector(`[data-slot="${this.store.current}"]`)
+            ?.classList.toggle("full", updated.blocks.length > 0);
+        },
+        onRun: () => this.run(),
+        onConvertToJs: () => {
+          const compiled = compileBlocksToJs(this.currentBlocks);
+          this.store.slots[this.store.current] = compiled;
+          this.store.modes![this.store.current] = "js";
+          this.save();
+          this.render();
+        },
+      });
+      this.scratchEditor.setRunning(this.runner.running);
+      this.scratchEditor.setActiveBlock(this.runner.activeBlockId);
+      scratchHost.appendChild(this.scratchEditor.root);
+    } else {
+      this.scratchEditor = null;
+    }
+
+    // Mode toggle (Blocks <-> JS)
+    this.root.querySelectorAll<HTMLButtonElement>("[data-pm]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.pm as EditorMode;
+        if (nextMode === this.mode) return;
+        if (nextMode === "js" && this.mode === "blocks") {
+          this.store.slots[this.store.current] = compileBlocksToJs(this.currentBlocks);
+        }
+        this.store.modes![this.store.current] = nextMode;
+        this.save();
+        this.render();
+      });
+    });
 
     this.code.addEventListener("input", () => {
       this.store.slots[this.store.current] = this.code.value;
@@ -287,7 +456,12 @@ export class ProgramPanel {
         try {
           const parsed = JSON.parse(text) as Partial<HubProgramStore>;
           if (Array.isArray(parsed.slots)) {
-            this.importStore({ current: parsed.current ?? 0, slots: parsed.slots });
+            this.importStore({
+              current: parsed.current ?? 0,
+              slots: parsed.slots,
+              modes: parsed.modes,
+              blocks: parsed.blocks,
+            });
             return;
           }
         } catch {
@@ -313,17 +487,31 @@ export class ProgramPanel {
     );
     const ex = this.root.querySelector<HTMLSelectElement>(".prog-ex")!;
     ex.addEventListener("change", () => {
-      const e = EXAMPLES[Number(ex.value)];
+      const val = ex.value;
       ex.value = "";
-      if (!e) return;
-      this.code.value = e.code;
-      this.code.dispatchEvent(new Event("input"));
-      this.code.focus();
+      if (!val) return;
+      if (val.startsWith("sc:")) {
+        const preset = SCRATCH_PRESETS[Number(val.slice(3))];
+        if (!preset) return;
+        const prog = preset.build();
+        this.store.blocks![this.store.current] = prog;
+        this.store.slots[this.store.current] = compileBlocksToJs(prog);
+        this.store.modes![this.store.current] = "blocks";
+        this.save();
+        this.render();
+      } else if (val.startsWith("js:")) {
+        const e = EXAMPLES[Number(val.slice(3))];
+        if (!e) return;
+        this.store.slots[this.store.current] = e.code;
+        this.store.modes![this.store.current] = "js";
+        this.save();
+        this.render();
+        this.code.focus();
+      }
     });
     this.portsEl.addEventListener("click", (e) => {
       const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-port]");
-      if (!cell) return;
-      // Insert the port letter where the cursor is.
+      if (!cell || this.mode !== "js") return;
       this.code.focus();
       this.code.setRangeText(cell.dataset.port!, this.code.selectionStart, this.code.selectionEnd, "end");
       this.code.dispatchEvent(new Event("input"));
@@ -345,12 +533,14 @@ export class ProgramPanel {
     const startX = e.clientX;
     const startW = this.root.getBoundingClientRect().width;
     const move = (ev: PointerEvent) => {
-      const w = Math.max(280, Math.min(900, startW + (startX - ev.clientX)));
+      const minW = this.mode === "blocks" ? 360 : 280;
+      const w = Math.max(minW, Math.min(960, startW + (startX - ev.clientX)));
       this.root.style.width = `${w}px`;
     };
     const up = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
+      this.customWidth = true;
       localStorage.setItem(WIDTH_KEY, String(Math.round(this.root.getBoundingClientRect().width)));
     };
     handle.addEventListener("pointermove", move);
@@ -358,7 +548,11 @@ export class ProgramPanel {
   }
 
   run() {
-    this.actions.onRun(this.code.value);
+    const code = this.source;
+    if (this.mode === "blocks") {
+      this.store.slots[this.store.current] = code;
+    }
+    this.actions.onRun(code);
   }
 
   private async runBatch() {
@@ -367,7 +561,7 @@ export class ProgramPanel {
     this.batchBtn.disabled = true;
     this.batchBtn.querySelector("span")!.textContent = t("pg_batchRunning");
     try {
-      const rep = await this.actions.onBatchTest(this.code.value, 5);
+      const rep = await this.actions.onBatchTest(this.source, 5);
       const scorePart =
         rep.avgScore !== undefined
           ? ` · ${rep.minScore}–${rep.maxScore} (ср. ${rep.avgScore.toFixed(0)})`
@@ -451,6 +645,7 @@ export class ProgramPanel {
     this.runBtn.classList.toggle("on", st === "running");
     this.stopBtn.disabled = st !== "running";
     this.root.classList.toggle("running", st === "running");
+    this.scratchEditor?.setRunning(st === "running");
 
     const log = this.runner.log;
     if (log === this.lastLog && log.length === this.lastLogLen) return;
@@ -486,6 +681,13 @@ export class ProgramPanel {
     this.lastPorts = now;
     const robot = this.robot();
     const ports = robot.ports;
+    if (this.scratchEditor) {
+      const colorM = this.sensors.mounts("color")[0];
+      const distM = this.sensors.mounts("distance")[0];
+      const refl = colorM ? this.sensors.color(colorM).reflection : null;
+      const dist = distM ? this.sensors.distance(distM) : null;
+      this.scratchEditor.updateSensors(robot.drive.heading, refl, dist);
+    }
     // Rebuild the cells only when what is plugged in changes.
     const key = PORTS.map((p) => JSON.stringify(ports[p] ?? null)).join("|") + getLang();
     if (key !== this.portsKey) {
@@ -538,6 +740,14 @@ export class ProgramPanel {
   }
 }
 
+function defaultModes(): EditorMode[] {
+  return ["blocks", "blocks", "js", "blocks", "blocks"];
+}
+
+function defaultBlocks(): (BlockProgram | null)[] {
+  return [SCRATCH_PRESETS[0].build(), SCRATCH_PRESETS[1].build(), null, null, null];
+}
+
 function load(): HubProgramStore {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -545,16 +755,43 @@ function load(): HubProgramStore {
       const s = JSON.parse(raw) as HubProgramStore;
       if (Array.isArray(s.slots)) {
         const slots = Array.from({ length: SLOTS }, (_, i) => String(s.slots[i] ?? ""));
-        return { current: Math.min(SLOTS - 1, Math.max(0, Number(s.current) || 0)), slots };
+        const modes: EditorMode[] = Array.from({ length: SLOTS }, (_, i) =>
+          s.modes?.[i] === "blocks" || s.modes?.[i] === "js" ? s.modes[i] : "blocks",
+        );
+        const blocks: (BlockProgram | null)[] = Array.from({ length: SLOTS }, (_, i) => s.blocks?.[i] ?? null);
+        return { current: Math.min(SLOTS - 1, Math.max(0, Number(s.current) || 0)), slots, modes, blocks };
       }
     }
   } catch {
     /* fall through */
   }
+  const blocks = defaultBlocks();
+  const modes = defaultModes();
   const slots = Array.from({ length: SLOTS }, () => "");
-  slots[0] = localStorage.getItem(OLD_KEY) ?? EXAMPLES[0].code;
-  slots[1] = EXAMPLES[1].code;
-  return { current: 0, slots };
+  slots[0] = compileBlocksToJs(blocks[0]!);
+  slots[1] = compileBlocksToJs(blocks[1]!);
+  slots[2] = CHAMPION_PRACTICE_CODE;
+  // Preserve any custom code from the older v1 storage in slot 4 so nothing is lost
+  try {
+    const legacy = localStorage.getItem(LEGACY_KEY);
+    if (legacy) {
+      const old = JSON.parse(legacy) as { slots?: string[] };
+      const saved0 = old.slots?.[0]?.trim();
+      if (saved0 && saved0 !== EXAMPLES[0].code.trim() && saved0 !== EXAMPLES[1].code.trim()) {
+        slots[3] = saved0;
+        modes[3] = "js";
+      }
+    } else {
+      const old0 = localStorage.getItem(OLD_KEY)?.trim();
+      if (old0) {
+        slots[3] = old0;
+        modes[3] = "js";
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return { current: 0, slots, modes, blocks };
 }
 
 /** A slot's name: its first comment line. */

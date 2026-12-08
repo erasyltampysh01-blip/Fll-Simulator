@@ -154,17 +154,24 @@ export class PhysicsOverlay {
       this.supportPoly.geometry.setDrawRange(0, 0);
     }
 
-    // 3. Sensor projection rays (color & ultrasonic)
+    // 3. Sensor projection rays (color spot & live ultrasonic distance ray with exact hit length)
     if (sensors) {
       for (const kind of ["color", "distance"] as const) {
         for (const m of sensors.mounts(kind)) {
           const { origin, dir } = sensors.place(m);
-          const len = kind === "color" ? 0.035 : 0.28;
-          pushSeg(
-            origin.x, origin.y, origin.z,
-            origin.x + dir.x * len, origin.y + dir.y * len, origin.z + dir.z * len,
-            this.colorSensor,
-          );
+          let len = kind === "color" ? Math.max(0.015, origin.y) : 0.35;
+          if (kind === "distance") {
+            const dMm = sensors.distance(m);
+            if (dMm > 0) len = Math.min(1.6, dMm / 1000);
+          }
+          const ex = origin.x + dir.x * len;
+          const ey = Math.max(0.002, origin.y + dir.y * len);
+          const ez = origin.z + dir.z * len;
+          pushSeg(origin.x, origin.y, origin.z, ex, ey, ez, this.colorSensor);
+          // Crosshair tick at exact impact / color footprint point
+          const tick = kind === "color" ? 0.008 : 0.012;
+          pushSeg(ex - tick, ey, ez, ex + tick, ey, ez, this.colorSensor);
+          pushSeg(ex, ey, ez - tick, ex, ey, ez + tick, this.colorSensor);
         }
       }
     }
