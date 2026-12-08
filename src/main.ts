@@ -23,7 +23,8 @@ import { CollisionView } from "./ui/CollisionView";
 import { setLang, getLang } from "./i18n";
 import { Editor } from "./editor/Editor";
 import { designToConfig } from "./editor/designToConfig";
-import { parseDesign, starterDesign, type RobotDesign } from "./editor/design";
+import { bioglowDemoDesign, championDesign, parseDesign, type RobotDesign } from "./editor/design";
+import { BIOGLOW_DEMO_CODE, BIOGLOW_DEMO_START } from "./program/bioglowDemo";
 import { PartLibrary } from "./parts/PartLibrary";
 import { RobotSensors } from "./robot/Sensors";
 import { ProgramRunner } from "./program/ProgramRunner";
@@ -36,6 +37,7 @@ import { PhysicsAudio } from "./audio/PhysicsAudio";
 import { ReplayRecorder } from "./ui/ReplayRecorder";
 import { SeededRNG } from "./physics/rng";
 import { MAT } from "./field/dimensions";
+import { applyStudioEnvironmentToEditor, setupStudioLighting } from "./ui/StudioLighting";
 
 const SEASON_STORAGE_KEY = "fll.season.v1";
 
@@ -54,22 +56,8 @@ async function start() {
   setLang(getLang());
   const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  // Throttled shadow map updates cut GPU load on 1.4M-tri mission models by >50%.
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
-
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1d2128);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  sun.position.set(0.8, 2.5, 1.2);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1, bottom: -1, near: 0.5, far: 5 });
-  scene.add(sun);
+  const studio = setupStudioLighting(renderer, scene);
 
   let conditions: SimConditions = loadConditions();
   const savedSeasonId = localStorage.getItem(SEASON_STORAGE_KEY);
@@ -122,6 +110,7 @@ async function start() {
       setMode("sim");
     },
   });
+  applyStudioEnvironmentToEditor(editor.scene, studio.envTexture);
 
   /**
    * The field robot is the one built from LEGO parts: the editor's robot when it can
@@ -136,9 +125,9 @@ async function start() {
         await editor.loadPartsForDesign();
         return cfg;
       }
-      const starter = starterDesign();
-      await PartLibrary.loadAll(starter.parts.map((p) => p.part));
-      return designToConfig(starter).config;
+      const champion = championDesign();
+      await PartLibrary.loadAll(champion.parts.map((p) => p.part));
+      return designToConfig(champion).config;
     } catch (e) {
       console.warn("robot parts:", e);
       return null;
@@ -213,13 +202,13 @@ async function start() {
   };
 
   /** Run a program as fast as possible without rendering, optionally recording a trail. */
-  const runHeadless = async (code: string, maxSeconds = 30, withJitter = false) => {
+  const runHeadless = async (code: string, maxSeconds = 30, withJitter = false, keepState = false) => {
     headless = true;
     const samples: TrailSample[] = [];
     let lastX = Infinity;
     let lastZ = Infinity;
     try {
-      if (!match.running) resetAll(withJitter);
+      if (!match.running && !keepState) resetAll(withJitter);
       runner.start(code);
       await new Promise((r) => setTimeout(r));
       while (runner.running && runner.time < maxSeconds) {
@@ -318,9 +307,8 @@ async function start() {
 
   const applyQuality = (q: SimConditions["quality"]) => {
     const fast = q === "fast";
-    renderer.setPixelRatio(fast ? 1 : Math.min(window.devicePixelRatio, 2));
+    studio.applyQuality(renderer, q);
     decor.setFastShadows(fast);
-    renderer.shadowMap.needsUpdate = true;
   };
   applyQuality(conditions.quality);
 
@@ -350,6 +338,7 @@ async function start() {
     loadDecorForSeason(season);
     match.setSeason(season, models, decor);
     renderer.shadowMap.needsUpdate = true;
+    hud.refresh();
   };
 
   const saveProjectBundle = () => {
@@ -505,7 +494,7 @@ async function start() {
         sensors,
         program,
         /** Run a program as fast as possible, without the render loop (tests). */
-        runProgram: (code: string, maxSeconds = 30) => runHeadless(code, maxSeconds, false),
+        runProgram: (code: string, maxSeconds = 30, keepState = false) => runHeadless(code, maxSeconds, false, keepState),
         runBatchTest,
         runScenarios: async (filter?: string) => (await import("./missions/scenarios")).runScenarios(filter),
       },
@@ -556,10 +545,39 @@ async function start() {
     document.querySelector("#hint")!,
     {
       onReset: () => (match.running ? match.returnHome() : resetAll()),
+      seasonId: () => season.id,
+      onSeason: (id) => switchSeason(id),
+      onAutopilot: () => {
+        if (runner.running) {
+          runner.stop();
+          return;
+        }
+        if (!program.visible) dock.toggle("program");
+        if (!matchPanel.visible) dock.toggle("match");
+        trail.setEnabled(true);
+        if (season.id === "bioglow") {
+          // Short, reliable demo: its own robot, start pose and program.
+          void (async () => {
+            const demo = bioglowDemoDesign();
+            await PartLibrary.loadAll([...new Set(demo.parts.map((p) => p.part))]);
+            const cfg = designToConfig(demo).config;
+            if (!cfg) return console.warn("demo robot:", designToConfig(demo).errors);
+            setRobot(cfg);
+            match.setCustomPose(BIOGLOW_DEMO_START);
+            program.importCode(BIOGLOW_DEMO_CODE);
+            program.run();
+          })();
+          return;
+        }
+        program.loadScratchPresetById("scratch_practice_full", true);
+      },
+      autopilotRunning: () => runner.running,
       onCamera: (m) => rig.setMode(m),
       cameraMode: () => rig.mode,
       onToggleCollisions: () => collisions.toggle(),
       collisionsOn: () => collisions.enabled,
+      onToggleXRay: () => xray.toggle(),
+      xrayOn: () => xray.enabled,
       onToggleTrail: () => trail.toggle(),
       trailOn: () => trail.enabled,
       onToggleRuler: () => ruler.toggle(),
@@ -620,22 +638,25 @@ async function start() {
   // Fixed-step simulation, decoupled from frame rate; rendering interpolates between steps.
   // While a program runs, stepping is async: the program reacts between steps.
   let last = performance.now();
-  let lastShadowAt = 0;
+  let smoothFrame = 1 / 60;
   let busy = false;
   let owed = 0;
   const fwScratch = new THREE.Vector3();
   const beforeStep = (dt: number) => {
     if (runner.running) runner.control(dt);
     else if (match.state === "practice") {
-      keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed);
-      armKeys.apply(robot.arms);
+      keyboard.apply(robot.drive, robot.cfg.maxMotorSpeed, dt);
+      armKeys.apply(robot.arms, dt);
     }
     robot.prePhysics(dt);
   };
   const loop = (now: number) => {
     requestAnimationFrame(loop);
-    const frame = Math.min((now - last) / 1000, 0.25);
+    const rawFrame = Math.min((now - last) / 1000, 0.1);
     last = now;
+    // Gentle rAF delta filter eliminates 3-step / 5-step cadence judder while staying responsive
+    smoothFrame = rawFrame > 0.002 && rawFrame < 0.05 ? smoothFrame * 0.65 + rawFrame * 0.35 : rawFrame;
+    const frame = smoothFrame;
     if (mode === "editor") {
       editor.frame();
       renderer.shadowMap.needsUpdate = true;
@@ -672,19 +693,17 @@ async function start() {
     replay.record(robot, frame);
     trail.record(robot.object.position.x, robot.object.position.z, robot.isSlipping);
     fwScratch.set(1, 0, 0).applyQuaternion(robot.object.quaternion);
-    rig.update({ x: robot.object.position.x, z: robot.object.position.z, theta: Math.atan2(-fwScratch.z, fwScratch.x) });
+    const rx = robot.object.position.x;
+    const rz = robot.object.position.z;
+    const rTheta = Math.atan2(-fwScratch.z, fwScratch.x);
+    rig.update({ x: rx, z: rz, theta: rTheta }, frame);
     collisions.update();
     hud.update(robot);
     program.frame();
     matchPanel.frame();
     dock.frame();
 
-    // Update shadow map at ~20 Hz in high mode (or ~10 Hz in fast mode) when active.
-    const shadowInterval = conditions.quality === "fast" ? 100 : 50;
-    if (now - lastShadowAt >= shadowInterval) {
-      renderer.shadowMap.needsUpdate = true;
-      lastShadowAt = now;
-    }
+    // Continuous 60+ FPS shadows (enabled smoothly thanks to low-poly decor shadow proxies!)
     renderer.render(scene, rig.camera);
   };
   requestAnimationFrame(loop);

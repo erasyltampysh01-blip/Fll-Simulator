@@ -10,8 +10,19 @@ const CYLINDER_SIDES = 24;
  * Collider for a shape, centered on its local origin. Shared by mission models and
  * robot attachments so both behave the same way.
  */
-export function colliderForShape(R: typeof RAPIER, s: ShapeDef): RAPIER.ColliderDesc {
-  if (s.kind === "box") return R.ColliderDesc.cuboid(s.size[0] / 2, s.size[1] / 2, s.size[2] / 2);
+export function colliderForShape(R: typeof RAPIER, s: ShapeDef, dynamicFlatBase = false): RAPIER.ColliderDesc {
+  if (s.kind === "box") {
+    const [sx, sy, sz] = s.size;
+    // For wide/flat dynamic boxes resting on a mat, a plain Rapier cuboid places all 4 floor
+    // contacts at the extreme corners (±L/2, ±W/2), doubling yaw friction torque (μ·N·L/2 vs
+    // real uniform pressure μ·N·L/4). A microscopic 0.25 mm crown at ±L/4 restores exact
+    // planar turning resistance while the outer edges still catch any >0.3° tipping cleanly!
+    if (dynamicFlatBase && Math.max(sx, sz) >= sy * 1.15 && Math.min(sx, sy, sz) >= 0.015) {
+      const hull = R.ColliderDesc.convexHull(crownedBoxPoints(sx, sy, sz));
+      if (hull) return hull;
+    }
+    return R.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2);
+  }
   if (s.kind === "cylinder") {
     // Rapier's round cylinder creeps and rolls by itself on a flat floor (a contact
     // artifact), so physics uses a 24-sided prism: at rest it sits still on a flat,
@@ -21,6 +32,28 @@ export function colliderForShape(R: typeof RAPIER, s: ShapeDef): RAPIER.Collider
   const hull = R.ColliderDesc.convexHull(new Float32Array(s.points.flat()));
   if (!hull) throw new Error("invalid hull shape");
   return hull;
+}
+
+/**
+ * 12-vertex micro-crowned cuboid: full box footprint at y = -sy/2 + 0.25 mm .. +sy/2,
+ * plus an inner support pad at (±sx/4, -sy/2, ±sz/4) so flat sliding has exact μ·N·L/4
+ * rotational friction without losing outer-edge tipping stability.
+ */
+function crownedBoxPoints(sx: number, sy: number, sz: number): Float32Array {
+  const hx = sx / 2;
+  const hy = sy / 2;
+  const hz = sz / 2;
+  const crown = Math.min(0.00025, sy * 0.02);
+  const ix = hx * 0.52;
+  const iz = hz * 0.52;
+  return new Float32Array([
+    // Top face (full footprint)
+    -hx, hy, -hz,   hx, hy, -hz,   hx, hy, hz,   -hx, hy, hz,
+    // Outer lower rim (0.25 mm above floor — engages immediately on any >0.3° tip)
+    -hx, -hy + crown, -hz,   hx, -hy + crown, -hz,   hx, -hy + crown, hz,   -hx, -hy + crown, hz,
+    // Inner floor contact pad at ±L/4, ±W/4 (exact uniform-pressure turning torque μ·N·L/4)
+    -ix, -hy, -iz,   ix, -hy, -iz,   ix, -hy, iz,   -ix, -hy, iz,
+  ]);
 }
 
 export function geometryForShape(s: ShapeDef): THREE.BufferGeometry {

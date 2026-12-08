@@ -5,7 +5,7 @@ import { wallBoxes } from "../field/Field";
 import { withMaterial, type MaterialName } from "./materials";
 import { GROUPS } from "./shapes";
 import { SeededRNG } from "./rng";
-import { applySurfaceResistances, type BodySurfaceMeta } from "./surfaceFriction";
+import { applySurfaceResistances, type BodySurfaceMeta, type GroundSupportLoad } from "./surfaceFriction";
 import { FieldSurface } from "./FieldSurface";
 import { DualLockManager } from "./DualLock";
 import { MechanismController } from "./Mechanisms";
@@ -26,12 +26,14 @@ export const SOLVER_CONFIG = {
   maxStepsPerFrame: 16,
   /** Typical object scale (10 cm) so Rapier scales penetration/sleep tolerances for LEGO. */
   lengthUnit: 0.1,
-  numSolverIterations: 12,
-  numInternalPgsIterations: 2,
+  numSolverIterations: 14,
+  numInternalPgsIterations: 4,
   maxCcdSubsteps: 4,
+  /** Tiny contact skin (0.4 mm) eliminates visual interpenetration during hard pushes. */
+  contactSkin: 0.0004,
   gravity: -9.81,
-  /** Minimum contact force (N) to trigger a contact force event. */
-  contactForceThresholdN: 0.08,
+  /** Minimum contact force (N) to trigger a contact force event (5 mN catches even 1 g LEGO pieces). */
+  contactForceThresholdN: 0.005,
 } as const;
 
 /** Physics runs at a fixed 240 Hz, whatever the screen refresh rate. */
@@ -58,6 +60,8 @@ interface Tracked {
   prevRot: THREE.Quaternion;
   curPos: THREE.Vector3;
   curRot: THREE.Quaternion;
+  /** True once a sleeping or fixed body has already been synced to its Three.js transform. */
+  settled: boolean;
 }
 
 export class PhysicsWorld {
@@ -85,8 +89,8 @@ export class PhysicsWorld {
   readonly bodySurfaceMeta = new Map<number, BodySurfaceMeta>();
   /** Contact forces reported during the most recent physics step. */
   readonly lastContactForces: ContactForceRecord[] = [];
-  /** Per-body aggregate normal load from the most recent step (for rolling/spin friction). */
-  private readonly bodyNormalLoads = new Map<number, { fn: number; otherMat: MaterialName }>();
+  /** Per-body vertical support normal load from floor/stack contacts (for limit-surface pushing friction). */
+  private readonly bodyNormalLoads = new Map<number, GroundSupportLoad>();
   private readonly contactListeners = new Set<ContactForceListener>();
   private readonly preStepHooks = new Set<PhysicsStepHook>();
   private readonly postStepHooks = new Set<PhysicsStepHook>();
@@ -115,6 +119,7 @@ export class PhysicsWorld {
         R.ColliderDesc.cuboid(MAT.length / 2 + TABLE_MARGIN, 0.02, MAT.width / 2 + TABLE_MARGIN)
           .setTranslation(0, -0.02, 0)
           .setCollisionGroups(GROUPS.ground)
+          .setRestitutionCombineRule(R.CoefficientCombineRule.Max)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
           .setContactForceEventThreshold(SOLVER_CONFIG.contactForceThresholdN),
         "mat",
@@ -213,9 +218,24 @@ export class PhysicsWorld {
       prevRot: new THREE.Quaternion(),
       curPos: new THREE.Vector3(),
       curRot: new THREE.Quaternion(),
+      settled: false,
     };
     this.tracked.push(t);
     this.snap(t);
+  }
+
+  /** True if any dynamic tracked body (other than a fixed/sleeping one) is currently moving. */
+  hasMovingDynamicBodies(): boolean {
+    for (const t of this.tracked) {
+      if (t.body.isDynamic() && !t.body.isSleeping()) {
+        const v = t.body.linvel();
+        const w = t.body.angvel();
+        if (v.x * v.x + v.y * v.y + v.z * v.z > 1e-5 || w.x * w.x + w.y * w.y + w.z * w.z > 1e-4) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Stop drawing `body` (it is about to be removed). */
@@ -237,13 +257,28 @@ export class PhysicsWorld {
     let steps = 0;
     while (this.accumulator >= PHYSICS_DT && steps < MAX_STEPS_PER_FRAME) {
       for (const t of this.tracked) {
+        if (t.settled && (t.body.isFixed() || t.body.isSleeping())) continue;
         t.prevPos.copy(t.curPos);
         t.prevRot.copy(t.curRot);
       }
       beforeStep(PHYSICS_DT);
       this.step();
       afterStep(PHYSICS_DT);
-      for (const t of this.tracked) this.read(t);
+      for (const t of this.tracked) {
+        if (t.body.isFixed() || t.body.isSleeping()) {
+          if (!t.settled) {
+            this.read(t);
+            t.prevPos.copy(t.curPos);
+            t.prevRot.copy(t.curRot);
+            t.object.position.copy(t.curPos);
+            t.object.quaternion.copy(t.curRot);
+            t.settled = true;
+          }
+          continue;
+        }
+        t.settled = false;
+        this.read(t);
+      }
       this.accumulator -= PHYSICS_DT;
       steps++;
     }
@@ -264,13 +299,28 @@ export class PhysicsWorld {
     let steps = 0;
     while (this.accumulator >= PHYSICS_DT && steps < MAX_STEPS_PER_FRAME) {
       for (const t of this.tracked) {
+        if (t.settled && (t.body.isFixed() || t.body.isSleeping())) continue;
         t.prevPos.copy(t.curPos);
         t.prevRot.copy(t.curRot);
       }
       beforeStep(PHYSICS_DT);
       this.step();
       const wait = afterStep(PHYSICS_DT);
-      for (const t of this.tracked) this.read(t);
+      for (const t of this.tracked) {
+        if (t.body.isFixed() || t.body.isSleeping()) {
+          if (!t.settled) {
+            this.read(t);
+            t.prevPos.copy(t.curPos);
+            t.prevRot.copy(t.curRot);
+            t.object.position.copy(t.curPos);
+            t.object.quaternion.copy(t.curRot);
+            t.settled = true;
+          }
+          continue;
+        }
+        t.settled = false;
+        this.read(t);
+      }
       this.accumulator -= PHYSICS_DT;
       steps++;
       if (wait) await wait;
@@ -283,7 +333,7 @@ export class PhysicsWorld {
   step() {
     for (const h of this.preStepHooks) h(PHYSICS_DT);
     if (this.bodySurfaceMeta.size > 0) {
-      applySurfaceResistances(this.world, this.bodySurfaceMeta, this.bodyNormalLoads, PHYSICS_DT);
+      applySurfaceResistances(this.world, this.bodySurfaceMeta, this.bodyNormalLoads, PHYSICS_DT, this.surface);
     }
 
     this.world.step(this.eventQueue);
@@ -310,16 +360,36 @@ export class PhysicsWorld {
       const b2 = c2?.parent();
       const m1 = this.colliderMaterial.get(rec.collider1) ?? "plastic";
       const m2 = this.colliderMaterial.get(rec.collider2) ?? "plastic";
-      if (b1 && b1.isDynamic()) {
-        const cur = this.bodyNormalLoads.get(b1.handle);
-        if (!cur || rec.totalForceMagnitude > cur.fn) {
-          this.bodyNormalLoads.set(b1.handle, { fn: rec.totalForceMagnitude, otherMat: m2 });
+      const isGround1 = rec.collider1 === this.ground.handle;
+      const isGround2 = rec.collider2 === this.ground.handle;
+      // Extract ONLY vertical support reaction (floor or stacked underneath) so horizontal robot pushes
+      // never pollute the normal load used by Coulomb–Stribeck planar friction!
+      const fnVert = Math.abs(rec.totalForce.y);
+      const isSupportContact = isGround1 || isGround2 || Math.abs(rec.maxForceDirection.y) > 0.45;
+      if (isSupportContact && fnVert > 1e-4) {
+        if (b1 && b1.isDynamic()) {
+          const cur = this.bodyNormalLoads.get(b1.handle);
+          if (!cur) {
+            this.bodyNormalLoads.set(b1.handle, { fn: fnVert, otherMat: m2, onTable: isGround2 });
+          } else {
+            cur.fn += fnVert;
+            if (isGround2) {
+              cur.onTable = true;
+              cur.otherMat = m2;
+            }
+          }
         }
-      }
-      if (b2 && b2.isDynamic()) {
-        const cur = this.bodyNormalLoads.get(b2.handle);
-        if (!cur || rec.totalForceMagnitude > cur.fn) {
-          this.bodyNormalLoads.set(b2.handle, { fn: rec.totalForceMagnitude, otherMat: m1 });
+        if (b2 && b2.isDynamic()) {
+          const cur = this.bodyNormalLoads.get(b2.handle);
+          if (!cur) {
+            this.bodyNormalLoads.set(b2.handle, { fn: fnVert, otherMat: m1, onTable: isGround1 });
+          } else {
+            cur.fn += fnVert;
+            if (isGround1) {
+              cur.onTable = true;
+              cur.otherMat = m1;
+            }
+          }
         }
       }
 
@@ -331,6 +401,7 @@ export class PhysicsWorld {
 
   private interpolate(alpha: number) {
     for (const t of this.tracked) {
+      if (t.settled) continue;
       t.object.position.lerpVectors(t.prevPos, t.curPos, alpha);
       t.object.quaternion.slerpQuaternions(t.prevRot, t.curRot, alpha);
     }
@@ -349,5 +420,6 @@ export class PhysicsWorld {
     t.prevRot.copy(t.curRot);
     t.object.position.copy(t.curPos);
     t.object.quaternion.copy(t.curRot);
+    t.settled = t.body.isFixed() || t.body.isSleeping();
   }
 }

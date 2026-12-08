@@ -78,7 +78,7 @@ export function loadDesign(): RobotDesign {
   } catch {
     /* storage blocked or broken: fall back to the starter robot */
   }
-  return starterDesign();
+  return championDesign();
 }
 
 export function saveDesign(d: RobotDesign) {
@@ -177,4 +177,122 @@ export function starterDesign(): RobotDesign {
     { part: "39370c01", color: 15, pos: [-180, 70, 0], rot: I },
   );
   return { version: 1, name: "Robot", parts: parts.map((p, i) => ({ ...p, uid: i + 1 })) };
+}
+
+/**
+ * Championship-grade FLL SPIKE Prime Pro robot ("Pulsar-FLL Pro"):
+ * - Rigid twin-motor 56mm drivebase (Ports A/B) + low-drag rear steel ball caster
+ * - Flat rear wall-squaring bumper + side chassis reinforcement rails (zero wall snagging)
+ * - Wide front cargo containment scoop with side prongs (cradles 50mm cubes, seeds & rollers)
+ * - Active Front Lifting/Flipping Arm on Port C (Medium Motor, yellow 7L beam)
+ * - Active Rear Sweeper/Hook Arm on Port D (Medium Motor, orange 7L beam)
+ * - Downward Color Sensor (Port E) + Forward Ultrasonic Sensor (Port F) + Hub IMU
+ * - Compact footprint — passes FLL M00 Equipment Inspection (≤ 400×400×305 mm) & Practice Parking!
+ */
+/**
+ * The champion robot fitted for the BIOGLOW demo run: the two red scoop forks
+ * (32316) become longer 40490 beams set further forward, so the keystone stays
+ * in the scoop on the way to the Forest Elder.
+ */
+export function bioglowDemoDesign(): RobotDesign {
+  const d = championDesign();
+  return {
+    ...d,
+    name: "★ BIOGLOW демо",
+    parts: d.parts.map((p) =>
+      p.part === "32316" && p.color === 4 ? { ...p, part: "40490", pos: [140, p.pos[1], p.pos[2]] } : p,
+    ),
+  };
+}
+
+export function championDesign(): RobotDesign {
+  const I: [number, number, number, number] = [0, 0, 0, 1];
+  const motorR = axes("+y", "+z", "+x");
+  const motorL = axes("-y", "-z", "+x");
+  const alongZ = axes("+z", "+y", "-x");
+  const upright = axes("+y", "-x", "+z");
+  const beamUp = axes("+z", "+x", "+y"); // length along Y, holes along X
+  const beamCross = axes("+y", "-x", "+z"); // length along Z, holes along X
+  const beamFwdZ = axes("+y", "+z", "+x"); // length along X, holes along Z
+  const cornerFwd = axes("+z", "+y", "-x"); // 55615 male pins pointing -X into front bar
+  const colorDown = axes("+x", "-z", "+y"); // 37308 sensor face (-Z) pointing -Y (down)
+  const distFwd = axes("+z", "+y", "-x"); // 37316 sensor face (-Z) pointing +X (forward)
+  const armMotorFwd = axes("+x", "+z", "-y"); // 54696p01 front rotor along +Z, mounting holes along X
+  const armMotorRear = axes("-x", "+z", "+y"); // 54696p01 rear rotor along -Z, mounting holes along X
+
+  const parts: Omit<PlacedPart, "uid">[] = [];
+  for (const s of [1, -1]) {
+    parts.push(
+      // Core drivebase (Ports A = left, B = right)
+      { part: "54675", color: 15, pos: [0, 70, 40 * s], rot: s > 0 ? motorR : motorL, port: s > 0 ? "B" : "A" },
+      { part: "3705", color: 0, pos: [0, 70, 110 * s], rot: alongZ },
+      { part: "39367p01", color: 71, pos: [0, 70, 130 * s], rot: s > 0 ? I : Q("y", 180) },
+      { part: "2780", color: 0, pos: [20, 120, 60 * s], rot: upright },
+      { part: "2780", color: 0, pos: [-100, 120, 60 * s], rot: upright },
+      { part: "2780", color: 0, pos: [20, 140, 100 * s], rot: upright },
+      { part: "2780", color: 0, pos: [-100, 140, 100 * s], rot: upright },
+      // Rear caster support columns + wall-squaring bumper pins
+      { part: "32523", color: 71, pos: [-160, 90, 40 * s], rot: beamUp },
+      { part: "2780", color: 0, pos: [-150, 110, 40 * s], rot: I },
+      { part: "2780", color: 0, pos: [-170, 110, 40 * s], rot: I },
+      { part: "2780", color: 0, pos: [-170, 90, 40 * s], rot: I },
+      { part: "2780", color: 0, pos: [-170, 70, 40 * s], rot: I },
+      // Front rigid bumper columns pinned to 7x11 frame via 3L blue pins
+      { part: "6558", color: 1, pos: [40, 130, 80 * s], rot: I },
+      { part: "32316", color: 71, pos: [40, 90, 80 * s], rot: beamUp },
+      { part: "2780", color: 0, pos: [50, 90, 80 * s], rot: I },
+      { part: "2780", color: 0, pos: [50, 50, 80 * s], rot: I },
+      // Front cargo scoop side containment forks (keeps cubes, seeds & roller centered!)
+      { part: "55615", color: 71, pos: [80, 50, 100 * s], rot: cornerFwd },
+      { part: "2780", color: 0, pos: [80, 50, 110 * s], rot: alongZ },
+      { part: "2780", color: 0, pos: [120, 50, 110 * s], rot: alongZ },
+      { part: "32316", color: 4, pos: [100, 50, 120 * s], rot: beamFwdZ },
+    );
+  }
+
+  parts.push(
+    // Main chassis frame, SPIKE Prime Hub, and steel ball caster
+    { part: "39794", color: 15, pos: [-40, 130, 0], rot: I },
+    { part: "45601p01", color: 15, pos: [-40, 140, 0], rot: I },
+    { part: "39370c01", color: 15, pos: [-180, 70, 0], rot: I },
+    // Flat rear wall-squaring bumper (aligns perfectly perpendicular to any FLL border wall!)
+    { part: "32525", color: 0, pos: [-180, 110, 0], rot: beamCross },
+    // Front multi-height push bars (Y=130 levers/doors, Y=90 mid, Y=50 low cubes/roller/seeds)
+    { part: "32525", color: 71, pos: [60, 130, 0], rot: beamCross },
+    { part: "32525", color: 71, pos: [60, 90, 0], rot: beamCross },
+    { part: "32525", color: 0, pos: [60, 50, 0], rot: beamCross },
+    // Downward Color Sensor (Port E)
+    { part: "2780", color: 0, pos: [70, 90, 20], rot: I },
+    { part: "2780", color: 0, pos: [70, 90, -20], rot: I },
+    { part: "37308", color: 15, pos: [90, 90, 0], rot: colorDown, port: "E" },
+    // Forward Ultrasonic Distance Sensor (Port F)
+    { part: "2780", color: 0, pos: [70, 130, 60], rot: I },
+    { part: "2780", color: 0, pos: [70, 130, -60], rot: I },
+    { part: "37316", color: 15, pos: [80, 130, 0], rot: distFwd, port: "F" },
+    // Active Motorized Front Arm (Port C: Medium Motor + yellow lifting flipper beam)
+    { part: "2780", color: 0, pos: [50, 130, 20], rot: I },
+    { part: "2780", color: 0, pos: [50, 130, -20], rot: I },
+    { part: "32523", color: 71, pos: [40, 150, 20], rot: beamUp },
+    { part: "32523", color: 71, pos: [40, 150, -20], rot: beamUp },
+    { part: "2780", color: 0, pos: [50, 170, 20], rot: I },
+    { part: "2780", color: 0, pos: [50, 170, -20], rot: I },
+    { part: "54696p01", color: 15, pos: [70, 190, 0], rot: armMotorFwd, port: "C" },
+    { part: "2780", color: 0, pos: [50, 190, 40], rot: alongZ },
+    { part: "2780", color: 0, pos: [90, 190, 40], rot: alongZ },
+    { part: "32524", color: 14, pos: [110, 190, 50], rot: beamFwdZ },
+    // Active Motorized Rear Sweeper/Hook Arm (Port D: Medium Motor + compact vertical-stowed blue 7L beam)
+    // Starts stowed vertically inside the robot footprint (zero wall snagging); swings down via motor D!
+    { part: "2780", color: 0, pos: [-170, 110, 20], rot: I },
+    { part: "2780", color: 0, pos: [-170, 110, -20], rot: I },
+    { part: "32316", color: 71, pos: [-160, 150, 20], rot: beamUp },
+    { part: "32316", color: 71, pos: [-160, 150, -20], rot: beamUp },
+    { part: "2780", color: 0, pos: [-170, 170, 20], rot: I },
+    { part: "2780", color: 0, pos: [-170, 170, -20], rot: I },
+    { part: "54696p01", color: 15, pos: [-190, 190, 0], rot: armMotorRear, port: "D" },
+    { part: "2780", color: 0, pos: [-190, 170, -40], rot: alongZ },
+    { part: "2780", color: 0, pos: [-190, 210, -40], rot: alongZ },
+    { part: "32524", color: 1, pos: [-190, 230, -50], rot: armMotorRear },
+  );
+
+  return { version: 1, name: "Pulsar-FLL Pro", parts: parts.map((p, i) => ({ ...p, uid: i + 1 })) };
 }

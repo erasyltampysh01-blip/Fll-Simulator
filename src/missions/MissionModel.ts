@@ -39,13 +39,22 @@ export class MissionModel {
     const R = physics.R;
     const modelRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (def.rotationY ?? 0) * DEG);
     const origin = new THREE.Vector3(def.position[0], 0, def.position[1]);
+    const jointedBodies = new Set<string>();
+    for (const jd of def.joints ?? []) {
+      jointedBodies.add(jd.a);
+      jointedBodies.add(jd.b);
+    }
 
     for (const bd of def.bodies) {
       const p = new THREE.Vector3(...(bd.position ?? [0, 0, 0])).applyQuaternion(modelRot).add(origin);
       const q = modelRot
         .clone()
         .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (bd.rotationY ?? 0) * DEG));
-      const desc = (bd.type === "fixed" ? R.RigidBodyDesc.fixed() : R.RigidBodyDesc.dynamic().setCcdEnabled(true))
+      const desc = (
+        bd.type === "fixed"
+          ? R.RigidBodyDesc.fixed()
+          : R.RigidBodyDesc.dynamic().setCcdEnabled(true).setAdditionalSolverIterations(4)
+      )
         .setTranslation(p.x, p.y, p.z)
         .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
         .setLinearDamping(bd.linearDamping ?? 0.05)
@@ -55,13 +64,15 @@ export class MissionModel {
       const group = new THREE.Group();
       const colliders: RAPIER.Collider[] = [];
       let rollingRadius = 0;
+      let footprintRadius = 0;
       let aeroArea = 0;
       let primaryMaterial: PartDef["material"] = "plastic";
 
       for (const part of bd.parts) {
         const mat = part.material ?? "plastic";
         primaryMaterial = mat;
-        const col = physics.world.createCollider(this.colliderFor(part, bd.type === "dynamic"), body);
+        const isFreeFloorBox = bd.type === "dynamic" && !jointedBodies.has(bd.id);
+        const col = physics.world.createCollider(this.colliderFor(part, bd.type === "dynamic", isFreeFloorBox), body);
         physics.registerCollider(col, mat, true);
         physics.colliderColor.set(col.handle, part.color);
         colliders.push(col);
@@ -69,9 +80,11 @@ export class MissionModel {
 
         if (part.shape.kind === "cylinder") {
           rollingRadius = Math.max(rollingRadius, part.shape.radius);
+          footprintRadius = Math.max(footprintRadius, 0.5 * Math.max(part.shape.radius, part.shape.height * 0.5));
           aeroArea += 2 * part.shape.radius * part.shape.height;
         } else if (part.shape.kind === "box") {
           const [sx, sy, sz] = part.shape.size;
+          footprintRadius = Math.max(footprintRadius, 0.62 * 0.5 * Math.hypot(sx, sz));
           aeroArea += Math.max(sx * sy, sy * sz, sx * sz);
         }
       }
@@ -83,6 +96,7 @@ export class MissionModel {
         physics.registerDynamicSurface(body, {
           material: primaryMaterial,
           rollingRadius,
+          footprintRadius: footprintRadius > 0 ? footprintRadius : undefined,
           aeroArea,
         });
       } else if (bd.dualLockForceN !== undefined) {
@@ -240,8 +254,8 @@ export class MissionModel {
     this.joints.set(jd.id, { def: jd, joint, a, b, localA, localB, axis });
   }
 
-  private colliderFor(part: PartDef, dynamic: boolean): RAPIER.ColliderDesc {
-    const desc = colliderForShape(this.physics.R, part.shape);
+  private colliderFor(part: PartDef, dynamic: boolean, freeFloorBox = false): RAPIER.ColliderDesc {
+    const desc = colliderForShape(this.physics.R, part.shape, freeFloorBox);
     const [ox, oy, oz] = part.offset ?? [0, 0, 0];
     const q = eulerQuat(part.rotation);
     desc.setTranslation(ox, oy, oz).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
@@ -250,9 +264,17 @@ export class MissionModel {
   }
 
   private meshFor(part: PartDef): THREE.Mesh {
+    const matName = part.material ?? "plastic";
+    const isRubber = matName.includes("rubber") || matName.includes("tire");
+    const isMetal = matName.includes("metal") || matName.includes("steel");
     const mesh = new THREE.Mesh(
       geometryForShape(part.shape),
-      new THREE.MeshStandardMaterial({ color: part.color, roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({
+        color: part.color,
+        roughness: isMetal ? 0.24 : isRubber ? 0.84 : 0.36,
+        metalness: isMetal ? 0.85 : 0.02,
+        envMapIntensity: isMetal ? 1.1 : isRubber ? 0.22 : 0.48,
+      }),
     );
     mesh.position.set(...(part.offset ?? [0, 0, 0]));
     mesh.quaternion.copy(eulerQuat(part.rotation));

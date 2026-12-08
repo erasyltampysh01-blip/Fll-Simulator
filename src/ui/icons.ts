@@ -29,6 +29,7 @@ const paths = {
   ruler: '<path d="M4 16L16 4l4 4L8 20z"/><path d="M9.5 10.5l2 2M12.5 7.5l1.5 1.5M6.5 13.5l1.5 1.5"/>',
   sliders: '<path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="#14171b"/><circle cx="15" cy="12" r="2" fill="#14171b"/><circle cx="11" cy="17" r="2" fill="#14171b"/>',
   batch: '<path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
   // Brand mark: top view of a two-wheeled robot
   mark: '<rect x="6" y="4.5" width="12" height="15" rx="3"/><path d="M3.5 9v6M20.5 9v6"/><circle cx="12" cy="9.5" r="1.6"/>',
 };

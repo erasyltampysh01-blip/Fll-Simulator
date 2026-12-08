@@ -18,6 +18,7 @@ import {
   round6,
   saveDesign,
   starterDesign,
+  championDesign,
   type PlacedPart,
   type RobotDesign,
 } from "./design";
@@ -1088,6 +1089,7 @@ export class Editor {
         <button class="tb icon" data-gizmo="rotate" data-tip="${t("ed_rotateMode")}">${icon("rotate")}</button>
         <span class="vsep"></span>
         <button class="tb icon" data-act="starter" data-tip="${t("ed_new")}">${icon("starter")}</button>
+        <button class="tb" data-act="champion" data-tip="Загрузить готового робота «Чемпион FLL Pro» (ковш + рука C + датчики E/F)">★ Pro</button>
         <button class="tb icon" data-act="clear" data-tip="${t("ed_clear")}">${icon("trash")}</button>
         <span class="vsep"></span>
         <button class="tb icon" data-act="open" data-tip="${t("ed_open")}">${icon("open")}</button>
@@ -1155,6 +1157,17 @@ export class Editor {
       if (!confirm(t("ed_confirmNew"))) return;
       this.select(null);
       this.change((d) => (d.parts = starterDesign().parts));
+    });
+    on("champion", () => {
+      this.select(null);
+      const pro = championDesign();
+      void PartLibrary.loadAll(pro.parts.map((p) => p.part)).then(() => {
+        this.change((d) => {
+          d.name = pro.name;
+          d.parts = pro.parts;
+        });
+        this.frameAll();
+      });
     });
     on("clear", () => {
       if (!confirm(t("ed_confirmClear"))) return;

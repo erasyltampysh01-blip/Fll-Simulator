@@ -91,7 +91,7 @@ class PartLibraryImpl {
   private meshes = new Map<string, PartMesh>();
   private loading = new Map<string, Promise<PartMesh>>();
   private materials = new Map<string, THREE.Material>();
-  private edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1a1a1a, transparent: true, opacity: 0.35 });
+  private edgeMaterial = new THREE.LineBasicMaterial({ color: 0x161a20, transparent: true, opacity: 0.22 });
   private ready: Promise<Catalog> | null = null;
 
   init(): Promise<Catalog> {
@@ -203,10 +203,13 @@ class PartLibraryImpl {
     const key = `${rgb}/${alpha}/${metal}`;
     let m = this.materials.get(key);
     if (!m) {
+      const hex = parseInt(rgb, 16);
+      const isRubberDark = !metal && ((hex >> 16) & 255) < 38 && ((hex >> 8) & 255) < 42 && (hex & 255) < 46;
       m = new THREE.MeshStandardMaterial({
         color: new THREE.Color(`#${rgb}`),
-        roughness: metal ? 0.35 : 0.42,
-        metalness: metal ? 0.6 : 0,
+        roughness: metal ? 0.22 : isRubberDark ? 0.56 : 0.34,
+        metalness: metal ? 0.85 : 0.02,
+        envMapIntensity: metal ? 1.15 : isRubberDark ? 0.30 : 0.50,
         side: THREE.DoubleSide,
         transparent: alpha < 255,
         opacity: alpha / 255,

@@ -69,7 +69,7 @@ export const PHYSICAL_MATERIALS = {
   lego_abs_gloss: {
     frictionStatic: 0.32,
     frictionDynamic: 0.26,
-    restitution: 0.06,
+    restitution: 0.14,
     rollingResistance: 0.008,
     spinResistanceRadius: 0.006,
     density: 420,
@@ -119,7 +119,7 @@ export const PHYSICAL_MATERIALS = {
   steel_ball: {
     frictionStatic: 0.18,
     frictionDynamic: 0.14,
-    restitution: 0.24,
+    restitution: 0.42,
     rollingResistance: 0.004,
     spinResistanceRadius: 0.002,
     density: 7850,
@@ -171,7 +171,7 @@ export interface ContactPairProps {
 
 /** Explicit empirical overrides for critical FLL contact pairs (symmetric lookup). */
 const PAIR_OVERRIDES: Record<string, Partial<ContactPairProps>> = {
-  "lego_abs_matte|vinyl_mat_matte": { muStatic: 0.44, muDynamic: 0.38, restitution: 0.03, rollingResistance: 0.009 },
+  "lego_abs_matte|vinyl_mat_matte": { muStatic: 0.50, muDynamic: 0.39, restitution: 0.03, rollingResistance: 0.009 },
   "lego_abs_gloss|vinyl_mat_matte": { muStatic: 0.38, muDynamic: 0.32, restitution: 0.03, rollingResistance: 0.008 },
   "lego_abs_matte|vinyl_mat_gloss": { muStatic: 0.36, muDynamic: 0.30, restitution: 0.03, rollingResistance: 0.007 },
   "lego_abs_matte|table_bare_wood": { muStatic: 0.32, muDynamic: 0.26, restitution: 0.06, rollingResistance: 0.006 },

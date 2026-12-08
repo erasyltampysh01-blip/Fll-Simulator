@@ -263,13 +263,40 @@ export class SoftElementsManager {
     const g = -9.81;
     const C = SOFT_CONSTANTS;
     const dt2 = dt * dt;
+    const anchorStart = new THREE.Vector3();
+    const anchorEnd = new THREE.Vector3();
+
+    const computeAnchor = (attach: { body: RAPIER.RigidBody; localAnchor: THREE.Vector3 }, out: THREE.Vector3) => {
+      const t = attach.body.translation();
+      const q = attach.body.rotation();
+      this.qA.set(q.x, q.y, q.z, q.w);
+      out.copy(attach.localAnchor).applyQuaternion(this.qA);
+      out.x += t.x;
+      out.y += t.y;
+      out.z += t.z;
+    };
 
     for (const r of this.ropes) {
       const n = r.pos.length;
       const floorY = r.cfg.radiusM;
+      const hasStart = !!r.cfg.startBody;
+      const hasEnd = !!r.cfg.endBody;
 
-      // 1. Verlet integration + gravity
+      // 1. Sync attached endpoints to current rigid-body world anchors; Verlet-integrate free nodes
+      if (hasStart) computeAnchor(r.cfg.startBody!, anchorStart);
+      if (hasEnd) computeAnchor(r.cfg.endBody!, anchorEnd);
+
       for (let i = 0; i < n; i++) {
+        if (i === 0 && hasStart) {
+          r.prev[0].copy(anchorStart);
+          r.pos[0].copy(anchorStart);
+          continue;
+        }
+        if (i === n - 1 && hasEnd) {
+          r.prev[n - 1].copy(anchorEnd);
+          r.pos[n - 1].copy(anchorEnd);
+          continue;
+        }
         const p = r.pos[i];
         const pr = r.prev[i];
         const vx = (p.x - pr.x) * C.ropeAirDamping;
@@ -281,39 +308,11 @@ export class SoftElementsManager {
         p.z += vz;
       }
 
-      // Pin endpoints to rigid bodies (and apply equal & opposite pull impulses!)
-      const applyEndpoint = (idx: number, attach?: { body: RAPIER.RigidBody; localAnchor: THREE.Vector3 }) => {
-        if (!attach) return;
-        const t = attach.body.translation();
-        const q = attach.body.rotation();
-        this.qA.set(q.x, q.y, q.z, q.w);
-        this.pA.copy(attach.localAnchor).applyQuaternion(this.qA);
-        this.pA.x += t.x;
-        this.pA.y += t.y;
-        this.pA.z += t.z;
+      const wStart = hasStart ? (r.cfg.startBody!.body.isDynamic() ? 1 / Math.max(0.01, r.cfg.startBody!.body.mass()) : 0) : r.invMass[0];
+      const wEnd = hasEnd ? (r.cfg.endBody!.body.isDynamic() ? 1 / Math.max(0.01, r.cfg.endBody!.body.mass()) : 0) : r.invMass[n - 1];
 
-        if (attach.body.isDynamic()) {
-          this.diff.subVectors(r.pos[idx], this.pA);
-          const dist = this.diff.length();
-          if (dist > 1e-5) {
-            const f = Math.min(25, dist * C.ropeCouplingStiffness);
-            const j = (f * dt) / dist;
-            attach.body.applyImpulseAtPoint(
-              { x: this.diff.x * j, y: this.diff.y * j, z: this.diff.z * j },
-              { x: this.pA.x, y: this.pA.y, z: this.pA.z },
-              true,
-            );
-          }
-        }
-        r.pos[idx].copy(this.pA);
-      };
-
-      // 2. XPBD distance + bending constraints + floor collision
+      // 2. XPBD distance + bending constraints + floor collision (letting attached dynamic endpoints move by their real invMass!)
       for (let iter = 0; iter < C.xpbdIterations; iter++) {
-        applyEndpoint(0, r.cfg.startBody);
-        applyEndpoint(n - 1, r.cfg.endBody);
-
-        // Stretch constraints
         for (let i = 0; i < n - 1; i++) {
           const a = r.pos[i];
           const b = r.pos[i + 1];
@@ -321,15 +320,14 @@ export class SoftElementsManager {
           const d = this.diff.length();
           if (d < 1e-7) continue;
           const err = (d - r.segLen) / d;
-          const w0 = i === 0 && r.cfg.startBody ? 0 : r.invMass[i];
-          const w1 = i + 1 === n - 1 && r.cfg.endBody ? 0 : r.invMass[i + 1];
+          const w0 = i === 0 ? wStart : r.invMass[i];
+          const w1 = i + 1 === n - 1 ? wEnd : r.invMass[i + 1];
           const wSum = w0 + w1;
           if (wSum <= 0) continue;
           a.addScaledVector(this.diff, err * (w0 / wSum));
           b.addScaledVector(this.diff, -err * (w1 / wSum));
         }
 
-        // Bending constraints (distance between i and i+2 for cable stiffness)
         if (r.cfg.bendStiffness > 0.01) {
           const rest2 = r.segLen * 2;
           const kBend = r.cfg.bendStiffness * 0.25;
@@ -340,8 +338,8 @@ export class SoftElementsManager {
             const d = this.diff.length();
             if (d < 1e-7 || d >= rest2) continue;
             const err = ((d - rest2) / d) * kBend;
-            const w0 = i === 0 && r.cfg.startBody ? 0 : 0.5;
-            const w2 = i + 2 === n - 1 && r.cfg.endBody ? 0 : 0.5;
+            const w0 = i === 0 ? wStart : 0.5;
+            const w2 = i + 2 === n - 1 ? wEnd : 0.5;
             const wSum = w0 + w2;
             if (wSum <= 0) continue;
             a.addScaledVector(this.diff, err * (w0 / wSum));
@@ -349,7 +347,6 @@ export class SoftElementsManager {
           }
         }
 
-        // Floor contact + sliding friction
         for (let i = 0; i < n; i++) {
           if (r.pos[i].y < floorY) {
             r.pos[i].y = floorY;
@@ -358,6 +355,37 @@ export class SoftElementsManager {
           }
         }
       }
+
+      // 3. True two-way unilateral tension transfer onto attached rigid bodies (Newton's 3rd Law)
+      if (hasStart && hasEnd) {
+        this.diff.subVectors(anchorEnd, anchorStart);
+        const span = this.diff.length();
+        if (span > r.cfg.lengthM && span > 1e-6) {
+          const ext = span - r.cfg.lengthM;
+          this.dir.copy(this.diff).divideScalar(span);
+          const va = r.cfg.startBody!.body.velocityAtPoint({ x: anchorStart.x, y: anchorStart.y, z: anchorStart.z });
+          const vb = r.cfg.endBody!.body.velocityAtPoint({ x: anchorEnd.x, y: anchorEnd.y, z: anchorEnd.z });
+          const relSpeed = (vb.x - va.x) * this.dir.x + (vb.y - va.y) * this.dir.y + (vb.z - va.z) * this.dir.z;
+          // Stiff unilateral rope tension F = max(0, k * ext + c * v_rel)
+          const fTension = Math.max(0, Math.min(35, ext * 420 + relSpeed * 3.5));
+          if (fTension > 0) {
+            const j = fTension * dt;
+            const jx = this.dir.x * j;
+            const jy = this.dir.y * j;
+            const jz = this.dir.z * j;
+            if (r.cfg.startBody!.body.isDynamic()) {
+              r.cfg.startBody!.body.applyImpulseAtPoint({ x: jx, y: jy, z: jz }, { x: anchorStart.x, y: anchorStart.y, z: anchorStart.z }, true);
+            }
+            if (r.cfg.endBody!.body.isDynamic()) {
+              r.cfg.endBody!.body.applyImpulseAtPoint({ x: -jx, y: -jy, z: -jz }, { x: anchorEnd.x, y: anchorEnd.y, z: anchorEnd.z }, true);
+            }
+          }
+        }
+      }
+
+      // Snap visual endpoints cleanly to their anchors after force transfer
+      if (hasStart) r.pos[0].copy(anchorStart);
+      if (hasEnd) r.pos[n - 1].copy(anchorEnd);
     }
   }
 }
