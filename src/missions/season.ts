@@ -29,6 +29,11 @@ export interface Zone {
 export type Check =
   /** A model's joint position (degrees for a hinge, meters for a slider) is within [min, max]. */
   | { kind: "joint"; model: string; joint: string; min?: number; max?: number }
+  /**
+   * A hinge has at some time during the match turned to at least `min` (or at
+   * most `max`) degrees: a latch that stays tripped (a flag that drops for good).
+   */
+  | { kind: "jointReached"; model: string; joint: string; min?: number; max?: number }
   /** A model (its first moving body, or `body`) is in a zone: wholly, or with its center. */
   | { kind: "inZone"; model: string; body?: string; zone: string; whole?: boolean }
   /** A model leans more than `minDeg` from upright (knocked over). */
@@ -74,6 +79,11 @@ export interface MissionDef {
   noEquipment?: string;
   /** Critical disqualifier (e.g. M04 katydid knocked out of habitat -> entire mission scores 0). */
   failIf?: Check;
+  /**
+   * false: the mission model has no working mechanism in the simulator yet, so the
+   * mission cannot really be done and never scores (no points for just shoving the model).
+   */
+  modelled?: boolean;
 }
 
 export interface SeasonDef {
@@ -291,6 +301,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M01",
+      modelled: false,
       ru: "Обзор с дрона",
       kk: "Дронмен шолу",
       label: bgXY(0.4, 0.9),
@@ -320,6 +331,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M02",
+      modelled: false,
       ru: "Взрывающиеся семена",
       kk: "Жарылатын тұқымдар",
       label: bgXY(0.32, 0.54),
@@ -360,13 +372,8 @@ export const BIOGLOW_SEASON: SeasonDef = {
           id: "flag",
           ru: "Исследовательский флажок опущен",
           kk: "Зерттеу жалауы түсірілген",
-          check: {
-            kind: "any",
-            checks: [
-              { kind: "joint", model: "M03", joint: "rock", min: 45 },
-              { kind: "moved", model: "M03", body: "flag", min: 0.025 },
-            ],
-          },
+          // The flag drops for good once the rock has rolled over (official video).
+          check: { kind: "jointReached", model: "M03", joint: "rock", max: -150 },
           points: 20,
         },
         {
@@ -376,7 +383,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
           check: {
             kind: "all",
             checks: [
-              { kind: "moved", model: "M03", body: "flag", min: 0.025 },
+              { kind: "jointReached", model: "M03", joint: "rock", max: -150 },
               { kind: "joint", model: "M03", joint: "rock", min: -12, max: 12 },
             ],
           },
@@ -386,6 +393,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M04",
+      modelled: false,
       ru: "Счастливые листья",
       kk: "Бақытты жапырақтар",
       label: bgXY(0.08, 0.17),
@@ -420,20 +428,22 @@ export const BIOGLOW_SEASON: SeasonDef = {
       ru: "Тянущиеся корни",
       kk: "Созылған тамырлар",
       label: bgXY(0.16, 0.085),
+      // Arm angle from the start pose (south, horn down) towards north: 178 = fully over.
+      noEquipment: "M05",
       items: [
         {
           id: "full",
-          ru: "Корень полностью выдвинут (≥ 14 см)",
-          kk: "Тамыр толық созылды (≥ 14 см)",
-          check: { kind: "moved", model: "M05", body: "base", min: 0.14 },
+          ru: "Корень полностью выдвинут",
+          kk: "Тамыр толық созылды",
+          check: { kind: "joint", model: "M05", joint: "arm", min: 150 },
           points: 20,
           group: "m05_root",
         },
         {
           id: "part",
-          ru: "Корень частично выдвинут (≥ 5 см)",
-          kk: "Тамыр жартылай созылды (≥ 5 см)",
-          check: { kind: "moved", model: "M05", body: "base", min: 0.05 },
+          ru: "Корень частично выдвинут",
+          kk: "Тамыр жартылай созылды",
+          check: { kind: "joint", model: "M05", joint: "arm", min: 45 },
           points: 10,
           group: "m05_root",
         },
@@ -441,6 +451,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M06",
+      modelled: false,
       ru: "Безумие муравьёв-листорезов",
       kk: "Жапырақ кескіш құмырсқалар",
       label: bgXY(0.77, 0.1),
@@ -481,6 +492,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M07",
+      modelled: false,
       ru: "Огромный гриб",
       kk: "Алып саңырауқұлақ",
       label: bgXY(0.82, 0.1),
@@ -497,6 +509,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M08",
+      modelled: false,
       ru: "Опутанное дерево",
       kk: "Шырмалған ағаш",
       label: bgXY(0.27, 0.09),
@@ -512,6 +525,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M09",
+      modelled: false,
       ru: "Исследовательская платформа",
       kk: "Зерттеу платформасы",
       label: bgXY(0.33, 0.09),
@@ -565,6 +579,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M11",
+      modelled: false,
       ru: "Окно в прошлое",
       kk: "Өткенге терезе",
       label: bgXY(0.71, 0.45),
@@ -580,6 +595,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M12",
+      modelled: false,
       ru: "Старейшина леса",
       kk: "Орман ақсақалы",
       label: bgXY(0.95, 0.34),
@@ -603,6 +619,7 @@ export const BIOGLOW_SEASON: SeasonDef = {
     },
     {
       id: "M13",
+      modelled: false,
       ru: "Ключевой вид (Док Шахта)",
       kk: "Негізгі түр (Шахта догы)",
       label: bgXY(0.945, 0.12),
@@ -617,7 +634,30 @@ export const BIOGLOW_SEASON: SeasonDef = {
       ],
     },
     {
+      id: "M14",
+      modelled: false,
+      ru: "Семена обновления (Док Ферма)",
+      kk: "Жаңару тұқымдары (Ферма догы)",
+      items: [
+        {
+          id: "seeds",
+          ru: "Семена в станции пересадки (5 за каждое)",
+          kk: "Тұқымдар отырғызу станциясында (әрқайсысы 5)",
+          check: { kind: "any", checks: [] },
+          points: 15,
+        },
+        {
+          id: "mat",
+          ru: "Бонус: и касаются коврика (+5 за каждое)",
+          kk: "Бонус: кілемшеге тиіп тұр (+5 әрқайсысы)",
+          check: { kind: "any", checks: [] },
+          points: 15,
+        },
+      ],
+    },
+    {
       id: "M15",
+      modelled: false,
       ru: "Биоцентрическая архитектура (Док Город)",
       kk: "Биоорталық сәулет (Қала догы)",
       label: bgXY(0.65, 0.915),
@@ -655,24 +695,28 @@ export const BIOGLOW_SEASON: SeasonDef = {
   ],
   // Real weighted LEGO models placed cleanly with zero wall/model overlaps.
   decor: [
-    at("M01", 0.4, 0.90, 0, { loose: true }),
-    at("M02", 0.32, 0.54, 0, { loose: true }),
-    at("M03", 0.055, 0.43, 0, { dualLockForceN: 10, pieces: { rock: { limits: [0, 178] } } }),
-    at("M04", 0.08, 0.17, 90, { loose: true }),
-    at("M05", 0.16, 0.085, 0, { loose: true }),
-    at("M06", 0.77, 0.10, 0, { loose: true }),
-    at("M07", 0.30, 0.11, 0, { loose: true }),
+    at("M01", 0.4, 0.90, 0),
+    at("M02", 0.32, 0.54, 0),
+    // Flip the Rock (official video): pushed from the south, the rock rolls over to the
+    // north on an axis about its middle, x along the model, and lies upside down.
+    at("M03", 0.055, 0.43, 0, { dualLockForceN: 10, pieces: { rock: { limits: [-178, 0], pivot: [0, 32, -14], clearsMat: true, friction: 0.3 } } }),
+    at("M04", 0.08, 0.17, 90),
+    // Reaching Roots (M05): the arm turns on its axle; it starts pointing south, horn down,
+    // and is lifted up and over to the north (extended).
+    at("M05", 0.16, 0.085, -90, { pieces: { arm: { startAngle: 180, limits: [0, 178], friction: 0.3 } } }),
+    at("M06", 0.77, 0.10, 0),
+    at("M07", 0.30, 0.11, 0),
     // Fragile Microhabitats (M10): spider + snail habitats on Dual Lock; a hard hit breaks them loose.
     at("M08", 0.45, 0.09, 0, { dualLockForceN: 8 }),
-    at("M09", 0.71, 0.45, 0, { loose: true }),
+    at("M09", 0.71, 0.45, 0),
     // Forest Elder (mission 12), at the right wall.
-    at("M10", 0.95, 0.34, 0, { loose: true }),
+    at("M10", 0.95, 0.34, 0),
     // Interchangeable Dock 1 (Mine dock -> M13 Keystone Species)
-    at("M11", 0.945, 0.12, 90, { loose: true }),
+    at("M11", 0.945, 0.12, 90),
     // Interchangeable Dock 2 (Farm dock -> M14 Seeds of Renewal)
-    at("M12", 0.5, 0.46, 0, { loose: true }),
+    at("M12", 0.5, 0.46, 0),
     // Interchangeable Dock 3 (City dock -> M15 Biocentric Architecture)
-    at("M13", 0.65, 0.915, 0, { loose: true }),
+    at("M13", 0.65, 0.915, 0),
   ],
 };
 

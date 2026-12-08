@@ -127,14 +127,17 @@ export class MatchPanel {
       const noEqBadge = r.mission.noEquipment
         ? `<span class="mt-noeq${r.blockedByEquipment ? " hit" : ""}" title="${r.blockedByEquipment ? t("mt_noEquipHit") : t("mt_noEquip")}">🚫</span>`
         : "";
-      const warnRow = r.blockedByEquipment
+      const offBadge = r.mission.modelled === false ? `<span class="mt-off" title="${t("mt_notModelled")}">⚙</span>` : "";
+      const warnRow = r.mission.modelled === false
+        ? `<li class="warn-row"><span>${t("mt_notModelled")}</span><b>0</b></li>`
+        : r.blockedByEquipment
         ? `<li class="warn-row"><span>${t("mt_noEquipHit")}</span><b>0</b></li>`
         : r.disqualified
           ? `<li class="warn-row"><span>${t("mt_disq")}</span><b>0</b></li>`
           : "";
-      const warnCls = r.blockedByEquipment || r.disqualified ? " blocked" : "";
+      const warnCls = r.mission.modelled === false ? " off" : r.blockedByEquipment || r.disqualified ? " blocked" : "";
       return `<div class="mt-mission${r.points > 0 ? " got" : ""}${warnCls}${open ? " open" : ""}">
-        <div class="mt-mhead" data-mission="${r.mission.id}"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span>${noEqBadge}<b>${r.points}<small>/${r.max}</small></b></div>
+        <div class="mt-mhead" data-mission="${r.mission.id}"><span class="mt-id">${r.mission.id}</span><span class="mt-mname">${name(r.mission)}</span>${offBadge}${noEqBadge}<b>${r.points}<small>/${r.max}</small></b></div>
         ${open ? `<ul>${warnRow}${items}</ul>` : ""}
       </div>`;
     });

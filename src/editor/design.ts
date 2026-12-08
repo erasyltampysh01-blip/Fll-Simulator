@@ -195,13 +195,20 @@ export function starterDesign(): RobotDesign {
  * in the scoop on the way to the Forest Elder.
  */
 export function bioglowDemoDesign(): RobotDesign {
+  // The champion robot for M03 Flip the Rock: no low front forks (they hit the rock
+  // below its pivot and tear the model off its Dual Lock), and a 15L arm on port C
+  // whose tip flicks the rock's south side up.
   const d = championDesign();
+  const fork = (p: PlacedPart) =>
+    p.part === "55615" ||
+    (p.part === "32316" && p.color === 4) ||
+    (p.part === "2780" && p.pos[1] === 50 && Math.abs(p.pos[2]) === 110);
   return {
     ...d,
     name: "★ BIOGLOW демо",
-    parts: d.parts.map((p) =>
-      p.part === "32316" && p.color === 4 ? { ...p, part: "40490", pos: [140, p.pos[1], p.pos[2]] } : p,
-    ),
+    parts: d.parts
+      .filter((p) => !fork(p))
+      .map((p) => (p.part === "32524" && p.color === 14 ? { ...p, part: "32278", pos: [190, 190, 50] } : p)),
   };
 }
 

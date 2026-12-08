@@ -5,6 +5,7 @@ import { SOLVER_CONFIG, type PhysicsWorld } from "../physics/PhysicsWorld";
 import { withMaterial, type MaterialName } from "../physics/materials";
 import { resolvePinFriction, type DetentProfile } from "../physics/Mechanisms";
 import type { PinFrictionPreset } from "../physics/partPhysics";
+import { GROUPS } from "../physics/shapes";
 
 /** How one moving piece of a model behaves (all optional). */
 export interface PieceDef {
@@ -13,6 +14,23 @@ export interface PieceDef {
    * the bake found: tools/bake_models.py prints it).
    */
   limits?: [number, number];
+  /**
+   * Where the hinge really is, mm in the model frame (x east, y up from the
+   * model's floor, z south, centred on its footprint like tools/model_tree.py
+   * prints). Overrides the pin line the bake found; the axis stays.
+   */
+  pivot?: [number, number, number];
+  /**
+   * The piece does not touch the mat: its real outline (rounded rock, open
+   * frame) clears the mat where the convex hulls would dig in.
+   */
+  clearsMat?: boolean;
+  /**
+   * The match starts with the piece turned this far on its hinge from where the
+   * model file has it, degrees (sign by the hinge axis). Its limits and angle
+   * count from this start pose.
+   */
+  startAngle?: number;
   /** Hinge friction, 1/s: 0 = free, ~1 = a LEGO pin (default), ~10 = stiff. */
   friction?: number;
   /** Pulled back to its start angle (rubber band): stiffness, damping (acceleration based). */
@@ -650,8 +668,34 @@ export class SeasonDecor {
   readonly ready: Promise<void>;
   private resolveReady!: () => void;
 
+  /** Farthest each hinge has turned since the last reset, degrees: [lowest, highest]. */
+  private readonly travel = new Map<PlacedPiece, [number, number]>();
+
   constructor(private readonly scene: THREE.Scene, private readonly physics?: PhysicsWorld) {
     this.ready = new Promise((r) => (this.resolveReady = r));
+    physics?.addPreStepHook(() => {
+      for (const p of this.placed) {
+        if (!p.hinge) continue;
+        const a = this.angle(p.model, p.name);
+        const t = this.travel.get(p);
+        if (!t) this.travel.set(p, [a, a]);
+        else {
+          if (a < t[0]) t[0] = a;
+          if (a > t[1]) t[1] = a;
+        }
+      }
+    });
+  }
+
+  /**
+   * The range a hinged piece has gone through since the last reset, degrees
+   * (for latches: a flag that drops once the rock has been rolled over).
+   */
+  reached(model: string, name: string): [number, number] {
+    const p = this.piece(model, name);
+    const a = this.angle(model, name);
+    const t = this.travel.get(p) ?? [a, a];
+    return [Math.min(t[0], a), Math.max(t[1], a)];
   }
 
   async load(decor: DecorDef[]) {
@@ -690,6 +734,7 @@ export class SeasonDecor {
     }
     this.placed = [];
     this.byKey.clear();
+    this.travel.clear();
   }
 
   /** In fast graphics mode, disable shadow-casting on decor proxies to save even more GPU. */
@@ -714,6 +759,32 @@ export class SeasonDecor {
     };
     const main = pose(d.x, d.z, d.rot ?? 0);
     const built = new Map<string, PlacedPiece>();
+    // Pieces that start turned on their hinge: turn their shape (picture and hulls)
+    // about the hinge, so the joint's zero is the start pose.
+    for (const piece of model.pieces) {
+      const deg = d.pieces?.[piece.name]?.startAngle;
+      const j = deg ? model.joints.find((jt) => jt.a === piece.name || jt.b === piece.name) : undefined;
+      if (!deg || !j) continue;
+      const pv = d.pieces?.[piece.name]?.pivot;
+      const anchor = pv ? new THREE.Vector3(pv[0] / 1000, pv[1] / 1000, pv[2] / 1000) : j.anchor;
+      const m = new THREE.Matrix4()
+        .makeTranslation(anchor.x, anchor.y, anchor.z)
+        .multiply(new THREE.Matrix4().makeRotationAxis(j.axis, (deg * Math.PI) / 180))
+        .multiply(new THREE.Matrix4().makeTranslation(-anchor.x, -anchor.y, -anchor.z));
+      const v = new THREE.Vector3();
+      for (const h of piece.hulls) {
+        for (let i = 0; i < h.points.length; i += 3) {
+          v.set(h.points[i], h.points[i + 1], h.points[i + 2]).applyMatrix4(m);
+          h.points[i] = v.x;
+          h.points[i + 1] = v.y;
+          h.points[i + 2] = v.z;
+        }
+      }
+      piece.group.traverse((o) => {
+        const geo = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+        if (geo) geo.applyMatrix4(m);
+      });
+    }
     for (const piece of model.pieces) {
       const pd = d.pieces?.[piece.name] ?? {};
       const at = pd.place ? pose(pd.place.x, pd.place.z, pd.place.rot ?? 0) : main;
@@ -757,7 +828,8 @@ export class SeasonDecor {
         }
       } else {
         for (const h of piece.hulls) {
-          const cd = hullOrBoxDesc(R, h.points).setDensity(pieceDensity).setContactSkin(SOLVER_CONFIG.contactSkin);
+          let cd = hullOrBoxDesc(R, h.points).setDensity(pieceDensity).setContactSkin(SOLVER_CONFIG.contactSkin);
+          if (pd.clearsMat) cd = cd.setCollisionGroups(GROUPS.clearsMat);
           const col = physics.world.createCollider(withMaterial(cd, pieceMat), body);
           physics.registerCollider(col, pieceMat, true);
           physics.colliderColor.set(col.handle, h.color);
@@ -826,10 +898,11 @@ export class SeasonDecor {
       const [base, moving] = j.b === "base" || (b.body.isFixed() && !a.body.isFixed()) ? [b, a] : [a, b];
       const pd = d.pieces?.[moving.name] ?? {};
       const v = (p: THREE.Vector3) => ({ x: p.x, y: p.y, z: p.z });
+      const anchor = pd.pivot ? new THREE.Vector3(pd.pivot[0] / 1000, pd.pivot[1] / 1000, pd.pivot[2] / 1000) : j.anchor;
       const data =
         j.kind === "prismatic"
-          ? R.JointData.prismatic(v(j.anchor), v(j.anchor), v(j.axis))
-          : R.JointData.revolute(v(j.anchor), v(j.anchor), v(j.axis));
+          ? R.JointData.prismatic(v(anchor), v(anchor), v(j.axis))
+          : R.JointData.revolute(v(anchor), v(anchor), v(j.axis));
       const joint = physics.world.createImpulseJoint(data, base.body, moving.body, true) as RAPIER.RevoluteImpulseJoint;
       joint.setContactsEnabled(false);
       if (pd.limits) {
@@ -853,7 +926,7 @@ export class SeasonDecor {
           bodyA: base.body,
           bodyB: moving.body,
           axisLocalA: j.axis,
-          anchorLocalA: j.anchor,
+          anchorLocalA: anchor,
           guideLengthM: pd.guideLengthM ?? 0.04,
           railMu: 0.30,
           preloadNormalN: 0.15,
@@ -867,6 +940,7 @@ export class SeasonDecor {
   reset() {
     this.physics?.dualLock.resetAll();
     this.physics?.mechanisms.resetState();
+    this.travel.clear();
     for (const p of this.placed) {
       p.body.setTranslation(p.start, true);
       p.body.setRotation(p.rot, true);

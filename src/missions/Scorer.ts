@@ -62,9 +62,10 @@ export class Scorer {
     const missions = this.season.missions.map((mission) => {
       const blockedByEquipment = mission.noEquipment ? this.robotTouchesModel(rBox, mission.noEquipment) : false;
       const disqualified = mission.failIf ? this.safeCheck(mission.failIf, robot) : false;
+      const playable = mission.modelled !== false;
       const items = mission.items.map((item) => ({
         item,
-        met: !blockedByEquipment && !disqualified && this.safeCheck(item.check, robot),
+        met: playable && !blockedByEquipment && !disqualified && this.safeCheck(item.check, robot),
         points: 0,
       }));
       // Groups: only the best true item counts.
@@ -142,6 +143,11 @@ export class Scorer {
           return false;
         }
         return (c.min === undefined || v >= c.min) && (c.max === undefined || v <= c.max);
+      }
+      case "jointReached": {
+        if (!this.decor?.findPiece(c.model, c.joint)) return false;
+        const [lo, hi] = this.decor.reached(c.model, c.joint);
+        return (c.min === undefined || hi >= c.min) && (c.max === undefined || lo <= c.max);
       }
       case "inZone": {
         const target = this.bodyOrDecor(c.model, c.body);

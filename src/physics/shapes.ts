@@ -137,4 +137,6 @@ export function eulerQuat(r?: Vec3): THREE.Quaternion {
 export const GROUPS = {
   ground: (0x0001 << 16) | 0xffff,
   robotWheel: (0x0002 << 16) | 0xfffe,
+  /** A model piece that swings clear of the mat (PieceDef.clearsMat). */
+  clearsMat: (0x0004 << 16) | 0xfffe,
 };

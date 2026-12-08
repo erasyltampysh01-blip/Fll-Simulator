@@ -434,6 +434,8 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .mt-mission.blocked { background: rgba(239, 68, 68, 0.11); }
 .mt-noeq { font-size: 10px; opacity: 0.5; flex: none; }
 .mt-noeq.hit { opacity: 1; filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.7)); }
+.mt-off { font-size: 10px; opacity: 0.55; flex: none; }
+.mt-mission.off { opacity: 0.45; }
 .mt-mission li.warn-row { color: #fca5a5; font-weight: 600; }
 .mt-mhead { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
 .mt-id { font: 700 10.5px var(--mono); color: var(--muted); background: rgba(255, 255, 255, 0.07); border-radius: 4px; padding: 1px 4px; }
