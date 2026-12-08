@@ -355,16 +355,23 @@ export class ProgramRunner {
         const rate = Math.abs(turnRate ?? self.settings.turnRate);
         const vmax = Math.min(maxDeg(), rate * ratio);
         const gyro = self.settings.useGyro;
+        let stalled = 0;
+        let prevTurned = 0;
         return self.startMotion(
           id,
           "drive",
           self.drivePorts(),
-          () => {
+          (dt) => {
             const e = enc();
             const turned = gyro ? yaw() - y0 : (e.left - e0.left - (e.right - e0.right)) / 2 / ratio;
             const remaining = (target - turned) * ratio; // wheel degrees
             if (Math.abs(remaining) < (gyro ? 0.8 * ratio : 0.6)) return true;
             const s = Math.sign(remaining) * Math.min(vmax, brakeSpeed(Math.abs(remaining)) + 8);
+            // Jammed against a wall or model: give up instead of pushing forever.
+            const rate = Math.abs(turned - prevTurned) / Math.max(1e-5, dt);
+            prevTurned = turned;
+            stalled = rate < 2 && Math.abs(s) > 45 ? stalled + dt : 0;
+            if (stalled > 1.5) return true;
             self.setWheels(s, -s);
             return false;
           },
