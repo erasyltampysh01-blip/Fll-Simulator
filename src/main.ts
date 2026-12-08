@@ -52,7 +52,8 @@ interface ProjectBundle {
   programs: HubProgramStore;
 }
 
-async function start() {
+/** Boots the simulator engine into the DOM that <App /> rendered. Resolves once loading is done. */
+export async function start() {
   setLang(getLang());
   const canvas = document.querySelector<HTMLCanvasElement>("#scene")!;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -633,8 +634,6 @@ async function start() {
   new ResizeObserver(resize).observe(canvas);
   resize();
 
-  document.querySelector("#loading")!.classList.add("hidden");
-
   // Fixed-step simulation, decoupled from frame rate; rendering interpolates between steps.
   // While a program runs, stepping is async: the program reacts between steps.
   let last = performance.now();
@@ -708,8 +707,3 @@ async function start() {
   };
   requestAnimationFrame(loop);
 }
-
-start().catch((err) => {
-  console.error(err);
-  document.querySelector("#loading")!.textContent = "Ошибка загрузки: " + err.message;
-});
