@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulsar · симулятор FLL</title>
+<meta name="description" content="Физический симулятор робота FIRST LEGO League: конструктор, программа и трасса BIOGLOW. Репетируйте матч до турнира.">
+<meta name="theme-color" content="#0d1410">
+<meta property="og:title" content="Pulsar · симулятор FLL">
+<meta property="og:description" content="Матч, который можно проиграть тысячу раз. Робот, программа и настоящая трасса BIOGLOW в браузере.">
+<meta property="og:image" content="img/robot.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23c8f56a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="intro" aria-hidden="true">
+  <span class="intro__mark">Pulsar</span>
+  <span class="intro__bar"><i></i></span>
+</div>
+
+<header class="nav">
+  <a class="nav__brand" href="#top" aria-label="Pulsar"><span class="dot"></span>Pulsar</a>
+  <nav class="nav__right">
+    <button class="lang" type="button" aria-label="Language"><span data-l="ru" class="on">РУС</span><span data-l="kk">ҚАЗ</span></button>
+    <a class="pill pill--sm" href="https://pulsar-fll-sim.vercel.app" data-i="open">Открыть симулятор</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <section class="hero">
+    <p class="eyebrow" data-i="eyebrow">FLL · BIOGLOW · Симулятор</p>
+    <h1 class="hero__title">
+      <span class="ln"><span data-i="h1a">Матч, который можно</span></span>
+      <span class="ln"><span data-i="h1b"><em>проиграть</em> тысячу раз.</span></span>
+    </h1>
+    <div class="hero__foot">
+      <p class="hero__sub" data-i="sub">Физический симулятор робота FIRST LEGO League. Соберите робота, напишите программу и прогоните трассу BIOGLOW до турнира, а не на нём.</p>
+      <a class="pill magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.5"/></svg></a>
+    </div>
+    <figure class="hero__img">
+      <img src="img/robot.jpg" alt="Робот на поле BIOGLOW в симуляторе" width="2400" height="1500" fetchpriority="high">
+    </figure>
+  </section>
+
+  <section class="stats" aria-label="Цифры">
+    <div class="stat"><b data-n="15">0</b><span data-i="s1">миссий BIOGLOW</span></div>
+    <div class="stat"><b data-n="520">0</b><span data-i="s2">очков максимум</span></div>
+    <div class="stat"><b data-n="150">0</b><span data-i="s3">секунд на матч</span></div>
+    <div class="stat"><b data-n="73">0</b><span data-i="s4">детали у робота</span></div>
+  </section>
+
+  <section class="feat" id="feat">
+    <div class="feat__media" aria-hidden="true">
+      <div class="frame">
+        <img class="on" src="img/robot.jpg" alt="">
+        <img src="img/field-3d.jpg" alt="">
+        <img src="img/field-top.jpg" alt="">
+      </div>
+      <span class="counter"><b id="fc">01</b> / 03</span>
+    </div>
+    <div class="feat__list">
+      <article class="item" data-i-idx="0">
+        <span class="mono">01</span>
+        <h2 data-i="f1t">Физика, как на столе</h2>
+        <p data-i="f1p">Трение, проскальзывание колёс, дрейф гироскопа. Модели толкаются, цепляются и падают так, как это делают настоящие LEGO-детали.</p>
+      </article>
+      <article class="item" data-i-idx="1">
+        <span class="mono">02</span>
+        <h2 data-i="f2t">Конструктор</h2>
+        <p data-i="f2p">Соберите робота из деталей LEGO. Симулятор проверит конструкцию: вес, габариты и свободные детали.</p>
+      </article>
+      <article class="item" data-i-idx="2">
+        <span class="mono">03</span>
+        <h2 data-i="f3t">Блоки или код</h2>
+        <p data-i="f3p">Scratch-блоки или JavaScript. Одна программа, один робот, и она одинаково едет в браузере и на турнирных условиях.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="route" id="route">
+    <div class="route__head">
+      <p class="eyebrow" data-i="r_eye">Автопилот</p>
+      <h2 class="big" data-i="r_t">Одна кнопка. Вся трасса за 80 секунд.</h2>
+      <p class="route__sub" data-i="r_p">Готовый маршрут проходит BIOGLOW в турнирных условиях: проскальзывание, дрейф гироскопа, неточный старт. В среднем 303 очка из 520.</p>
+    </div>
+    <div class="route__map">
+      <img src="img/field-top.jpg" alt="Поле BIOGLOW сверху" width="1800" height="1030" loading="lazy">
+      <svg viewBox="0 0 1800 1030" preserveAspectRatio="none" aria-hidden="true">
+        <path id="rp" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d=""/>
+        <circle id="rd" r="11" cx="0" cy="0"/>
+      </svg>
+      <span class="note mono" data-i="r_note">схема маршрута</span>
+    </div>
+  </section>
+
+  <section class="cta">
+    <h2 class="huge"><span class="ln"><span data-i="c1">Накрыт стол.</span></span><span class="ln"><span data-i="c2">Нажмите <em>«Автопилот»</em>.</span></span></h2>
+    <a class="pill pill--lg magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="16" height="16" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.5"/></svg></a>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span>Pulsar · FLL</span>
+  <span class="foot__legal" data-i="legal">Независимый учебный проект. LEGO® и FIRST® являются товарными знаками их владельцев.</span>
+</footer>
+
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/ScrollTrigger.min.js"></script>
+<script src="vendor/lenis.min.js"></script>
+<script src="main.js"></script>
+</body>
+</html>
