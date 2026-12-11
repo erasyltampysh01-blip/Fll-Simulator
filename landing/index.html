@@ -5,101 +5,128 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pulsar · симулятор FLL</title>
 <meta name="description" content="Физический симулятор робота FIRST LEGO League: конструктор, программа и трасса BIOGLOW. Репетируйте матч до турнира.">
-<meta name="theme-color" content="#0b120e">
+<meta name="theme-color" content="#f2efe8">
 <meta property="og:title" content="Pulsar · симулятор FLL">
 <meta property="og:description" content="Турнир даёт 2:30. Симулятор даёт тысячи попыток. Робот, программа и трасса BIOGLOW в браузере.">
-<meta property="og:image" content="img/robot.jpg">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='7' fill='%23c8f56a'/%3E%3C/svg%3E">
+<meta property="og:image" content="media/chase.jpg">
+<link rel="icon" type="image/png" href="img/logo.png">
+<link rel="apple-touch-icon" href="img/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<canvas id="gl" aria-hidden="true"></canvas>
-<div class="grain" aria-hidden="true"></div>
 <div class="progress" aria-hidden="true"><i></i></div>
-<div class="cur" aria-hidden="true"><span class="cur__dot"></span><span class="cur__ring"><b data-i="cur">Открыть</b></span></div>
+<div class="cur" aria-hidden="true"></div>
 
 <div class="intro" aria-hidden="true">
-  <span class="intro__mark">Pulsar</span>
+  <img class="intro__logo" src="img/logo.png" alt="" width="120" height="120">
+  <span class="intro__mark">Pulsar<i>.</i></span>
   <span class="intro__num mono"><b>0</b>%</span>
-  <span class="intro__bar"><i></i></span>
 </div>
 
 <header class="nav">
-  <a class="nav__brand" href="#top" aria-label="Pulsar"><span class="dot"></span>Pulsar</a>
+  <a class="nav__brand" href="#top" aria-label="Pulsar"><img class="logo" src="img/logo.png" alt="" width="30" height="30">Pulsar</a>
   <nav class="nav__mid mono" aria-label="Разделы">
-    <a href="#feat"><i>01</i><span data-i="n1">Возможности</span></a>
-    <a href="#route"><i>02</i><span data-i="n2">Автопилот</span></a>
-    <a href="#go"><i>03</i><span data-i="n3">Начать</span></a>
+    <a href="#bento" data-i="n1">Возможности</a>
+    <a href="#route" data-i="n2">Автопилот</a>
+    <a href="#code" data-i="n3">Код</a>
   </nav>
   <div class="nav__right">
     <button class="lang" type="button" aria-label="Language"><span data-l="ru" class="on">РУС</span><span data-l="kk">ҚАЗ</span></button>
-    <a class="pill pill--sm" href="https://pulsar-fll-sim.vercel.app" data-i="open">Открыть симулятор</a>
+    <a class="btn btn--sm" href="https://pulsar-fll-sim.vercel.app" data-i="open">Открыть симулятор</a>
   </div>
 </header>
 
 <main id="top">
 
   <section class="hero">
-    <p class="eyebrow" data-i="eyebrow">FLL · BIOGLOW · Симулятор</p>
-    <h1 class="hero__title split" data-i="h1">Матч, который можно <em>проиграть</em> тысячу раз.</h1>
+    <div class="hero__top">
+      <p class="eyebrow mono" data-i="eyebrow">FLL · BIOGLOW · Симулятор</p>
+      <span class="badge" aria-hidden="true">
+        <svg viewBox="0 0 120 120"><defs><path id="bc" d="M60 60m-46 0a46 46 0 1 1 92 0a46 46 0 1 1-92 0"/></defs><text><textPath href="#bc" textLength="284" lengthAdjust="spacing">PULSAR · FLL · PULSAR · FLL · PULSAR · FLL · </textPath></text></svg>
+        <img src="img/logo.png" alt="" width="60" height="60">
+      </span>
+    </div>
+    <h1 class="hero__title split" data-i="h1">Матч, который<br>можно <mark>проиграть</mark><br>тысячу раз.</h1>
     <div class="hero__foot">
       <p class="hero__sub" data-i="sub">Физический симулятор робота FIRST LEGO League. Соберите робота, напишите программу и прогоните трассу BIOGLOW до турнира, а не на нём.</p>
       <div class="hero__cta">
-        <a class="pill magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.5"/></svg></a>
-        <span class="scroll mono"><i></i><span data-i="scroll">Листайте</span></span>
+        <a class="btn btn--lg magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="16" height="16" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.6"/></svg></a>
+        <a class="btn btn--ghost magnetic" href="#code" data-i="seecode">Смотреть код</a>
       </div>
     </div>
-    <div class="hero__stage">
-      <figure class="hero__img">
-        <video src="media/chase.mp4" poster="media/chase.jpg" muted loop playsinline preload="auto" aria-label="Автопилот ведёт робота по полю BIOGLOW"></video>
-        <figcaption class="chip mono"><span class="dot"></span><span data-i="live">Живой симулятор · 60 FPS</span></figcaption>
-      </figure>
-    </div>
+
+    <figure class="hero__card">
+      <video src="media/chase.mp4" poster="media/chase.jpg" muted loop playsinline preload="auto" aria-label="Автопилот ведёт робота по полю BIOGLOW"></video>
+      <span class="float float--a mono"><i class="dot"></i><span data-i="fa">Автопилот · BIOGLOW</span></span>
+      <span class="float float--b mono" data-i="live">Живой симулятор · 60 FPS</span>
+    </figure>
   </section>
 
-  <section class="marquee" aria-hidden="true">
-    <div class="marquee__row"><span>Физика</span><i></i><span>Конструктор</span><i></i><span>Автопилот</span><i></i><span>Scratch</span><i></i><span>JavaScript</span><i></i><span>BIOGLOW</span><i></i><span>Физика</span><i></i><span>Конструктор</span><i></i><span>Автопилот</span><i></i><span>Scratch</span><i></i><span>JavaScript</span><i></i><span>BIOGLOW</span><i></i></div>
+  <section class="ticker" aria-hidden="true">
+    <div class="ticker__row mono"><span>Физика</span><i>→</i><span>Конструктор</span><i>→</i><span class="hot">Автопилот</span><i>→</i><span>Scratch</span><i>→</i><span>JavaScript</span><i>→</i><span>BIOGLOW</span><i>→</i><span>Физика</span><i>→</i><span>Конструктор</span><i>→</i><span class="hot">Автопилот</span><i>→</i><span>Scratch</span><i>→</i><span>JavaScript</span><i>→</i><span>BIOGLOW</span><i>→</i></div>
   </section>
 
-  <section class="stats" aria-label="Цифры">
-    <div class="stat"><b data-n="15">0</b><span data-i="s1">миссий BIOGLOW</span></div>
-    <div class="stat"><b data-n="520">0</b><span data-i="s2">очков максимум</span></div>
-    <div class="stat"><b data-n="150">0</b><span data-i="s3">секунд на матч</span></div>
-    <div class="stat"><b data-n="73">0</b><span data-i="s4">детали у робота</span></div>
+  <section class="statement">
+    <p class="statement__text words" data-i="man">Турнир даёт два с половиной минуты. Симулятор даёт тысячи попыток: ошибайтесь дёшево, находите слабое место, и на столе робот едет так, как вы уже видели.</p>
   </section>
 
-  <section class="manifesto">
-    <p class="manifesto__text words" data-i="man">Турнир даёт два с половиной минуты. Симулятор даёт тысячи попыток: ошибайтесь дёшево, находите слабое место, и на столе робот едет так, как вы уже видели.</p>
-  </section>
-
-  <section class="feat" id="feat">
-    <div class="feat__media" aria-hidden="true">
-      <div class="frame">
-        <img class="on" src="img/robot.jpg" alt="">
-        <video src="media/over.mp4" poster="media/over.jpg" muted loop playsinline preload="metadata"></video>
-        <img src="img/ui.jpg" alt="">
-      </div>
-      <span class="counter"><b id="fc">01</b> / 03</span>
-    </div>
-    <div class="feat__list">
-      <article class="item">
-        <span class="mono">01</span>
-        <h2 data-i="f1t">Физика, как на столе</h2>
-        <p data-i="f1p">Трение, проскальзывание колёс, дрейф гироскопа. Модели толкаются, цепляются и падают так, как это делают настоящие LEGO-детали.</p>
+  <section class="bento" id="bento">
+    <header class="sec-head">
+      <p class="eyebrow mono" data-i="b_eye">Что внутри</p>
+      <h2 class="h2 split" data-i="b_t">Всё, что нужно до турнира.</h2>
+    </header>
+    <div class="grid">
+      <article class="tile t-video">
+        <video src="media/over.mp4" poster="media/over.jpg" muted loop playsinline preload="metadata" aria-label="Вся трасса BIOGLOW сверху"></video>
+        <span class="tag mono" data-i="t1">вся трасса сверху</span>
       </article>
-      <article class="item">
-        <span class="mono">02</span>
-        <h2 data-i="f2t">Вся трасса BIOGLOW</h2>
-        <p data-i="f2p">15 миссий, жетоны точности и таймер на 2:30. Видно, где робот потерял очки и почему.</p>
+
+      <article class="tile t-acc t-num">
+        <span class="mono" data-i="t2">трасса</span>
+        <b><i data-n="15">0</i></b>
+        <p data-i="t2p">миссий BIOGLOW, жетоны точности и таймер на 2:30.</p>
       </article>
-      <article class="item">
-        <span class="mono">03</span>
-        <h2 data-i="f3t">Блоки или код</h2>
-        <p data-i="f3p">Scratch-блоки или JavaScript. Одна программа, один робот, и она одинаково едет в браузере и на турнирных условиях.</p>
+
+      <article class="tile t-ink t-mec">
+        <div class="t-mec__txt">
+          <span class="mono" data-i="t3">физика</span>
+          <h3 data-i="t3t">Как на столе</h3>
+          <p data-i="t3p">Трение, проскальзывание колёс, дрейф гироскопа. Модели толкаются и цепляются как настоящие детали.</p>
+        </div>
+        <svg class="mec" viewBox="0 0 240 240" aria-hidden="true">
+          <g class="mec__car">
+            <rect x="78" y="56" width="84" height="128" rx="16" class="body"/>
+            <rect x="54" y="92" width="22" height="56" rx="7" class="wh"/>
+            <rect x="164" y="92" width="22" height="56" rx="7" class="wh"/>
+            <circle cx="120" cy="170" r="7" class="caster"/>
+            <path d="M120 150v-52M104 114l16-20 16 20" class="arrow"/>
+          </g>
+        </svg>
+      </article>
+
+      <article class="tile t-ops">
+        <span class="mono" data-i="t4">конструктор</span>
+        <b class="big-n"><i data-n="73">0</i></b>
+        <p data-i="t4p">детали у робота. Соберите свою конструкцию.</p>
+        <ul class="chips mono">
+          <li>Scratch</li><li>JavaScript</li><li>Автопилот</li><li>Гироскоп</li><li>Моторы</li><li>Таймер 2:30</li>
+        </ul>
+      </article>
+
+      <article class="tile t-shot">
+        <span class="mono" data-i="t5">программа</span>
+        <h3 data-i="t5t">Блоки или код</h3>
+        <img src="img/ui.jpg" alt="Список миссий и редактор кода" loading="lazy">
+      </article>
+
+      <article class="tile t-time">
+        <span class="mono" data-i="t6">матч</span>
+        <b class="clock">2:30</b>
+        <p data-i="t6p">150 секунд на матч, 520 очков максимум.</p>
       </article>
     </div>
   </section>
@@ -107,9 +134,9 @@
   <section class="route" id="route">
     <div class="route__stage">
       <div class="route__side">
-        <p class="eyebrow" data-i="r_eye">Автопилот</p>
-        <h2 class="big split" data-i="r_t">Одна кнопка. Вся трасса за 80 секунд.</h2>
-        <p class="route__sub" data-i="r_p">Готовый маршрут проходит BIOGLOW в турнирных условиях: проскальзывание, дрейф гироскопа, неточный старт.</p>
+        <p class="eyebrow mono" data-i="ro_eye">Автопилот</p>
+        <h2 class="h2" data-i="ro_t">Одна кнопка. Вся трасса.</h2>
+        <p class="route__sub" data-i="ro_p">Готовый маршрут проходит BIOGLOW в турнирных условиях: проскальзывание, дрейф гироскопа, неточный старт.</p>
         <dl class="meter">
           <div><dt class="mono" data-i="m1">время</dt><dd><b id="mt">0</b><small>c</small></dd></div>
           <div><dt class="mono" data-i="m2">очки · среднее</dt><dd><b id="ms">0</b><small>/ 520</small></dd></div>
@@ -118,34 +145,82 @@
       <div class="route__map">
         <img src="img/field-top.jpg" alt="Поле BIOGLOW сверху" width="1800" height="1030" loading="lazy">
         <svg viewBox="0 0 1800 1030" preserveAspectRatio="none" aria-hidden="true">
-          <path id="rp" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d=""/>
-          <circle id="rd" r="12" cx="0" cy="0"/>
+          <path id="rp" fill="none" stroke-linecap="round" stroke-linejoin="round" d=""/>
+          <circle id="rd" r="13" cx="0" cy="0"/>
         </svg>
-        <span class="note mono" data-i="r_note">схема маршрута</span>
+        <span class="tag mono" data-i="ro_note">схема маршрута</span>
       </div>
     </div>
   </section>
 
+  <section class="hs" id="views">
+    <div class="hs__pin">
+      <header class="hs__head">
+        <p class="eyebrow mono" data-i="r_eye">Экраны</p>
+        <h2 class="h2" data-i="r_t">Один симулятор. Пять взглядов.</h2>
+      </header>
+      <div class="hs__track">
+        <article class="card"><img src="img/robot.jpg" alt="" loading="lazy"><span class="card__n mono">01 / 05</span><h3 data-i="v1t">Конструктор</h3><p data-i="v1p">Соберите робота из деталей и проверьте, как он держит нагрузку.</p></article>
+        <article class="card"><img src="img/field-top.jpg" alt="" loading="lazy"><span class="card__n mono">02 / 05</span><h3 data-i="v2t">Поле BIOGLOW</h3><p data-i="v2p">15 миссий, жетоны точности и таймер как на турнире.</p></article>
+        <article class="card"><img src="img/ui.jpg" alt="" loading="lazy"><span class="card__n mono">03 / 05</span><h3 data-i="v3t">Программа</h3><p data-i="v3p">Scratch-блоки или JavaScript, и одна и та же программа.</p></article>
+        <article class="card"><img src="media/chase.jpg" alt="" loading="lazy"><span class="card__n mono">04 / 05</span><h3 data-i="v4t">Автопилот вблизи</h3><p data-i="v4p">Камера следует за роботом, видно каждое проскальзывание.</p></article>
+        <article class="card"><img src="media/over.jpg" alt="" loading="lazy"><span class="card__n mono">05 / 05</span><h3 data-i="v5t">Вся трасса</h3><p data-i="v5p">Вид сверху: где робот потерял очки и почему.</p></article>
+      </div>
+      <div class="hs__bar" aria-hidden="true"><i></i></div>
+    </div>
+  </section>
+
+  <section class="code" id="code">
+    <div class="code__box">
+      <div class="code__side">
+        <p class="eyebrow mono" data-i="k_eye">Настоящий код</p>
+        <h2 class="h2" data-i="k_t">Автопилот — это обычный JavaScript.</h2>
+        <p class="code__sub" data-i="k_p">Фрагмент из маршрута BIOGLOW: езда по прямой с удержанием курса. Строки сокращены, остальное без изменений.</p>
+      </div>
+      <pre class="java" aria-label="Фрагмент маршрута BIOGLOW"><code><span class="ln"><s>const</s> go = <s>async</s> (dist, o = {}) =&gt; {</span>
+<span class="ln">  <s>const</s> hold = o.heading ?? head()</span>
+<span class="ln">  <s>while</s> (done &lt; target - 1) {</span>
+<span class="ln">    <s>const</s> err = norm(hold - head())</span>
+<span class="ln">    drive.<b>drive</b>(sgn * v, clamp(err * 7, -140, 140))</span>
+<span class="ln">    <s>await</s> <b>wait</b>(12)</span>
+<span class="ln">    <span class="cm">// … одометрия, остановка при застревании</span></span>
+<span class="ln">  }</span>
+<span class="ln">  drive.<b>stop</b>()</span>
+<span class="ln">}</span></code></pre>
+    </div>
+  </section>
+
+  <section class="steps">
+    <header class="sec-head">
+      <p class="eyebrow mono" data-i="p_eye">Как это работает</p>
+      <h2 class="h2 split" data-i="p_t">Три шага.</h2>
+    </header>
+    <ol class="steps__list">
+      <li><span class="mono">01</span><h3 data-i="p1t">Соберите робота</h3><p data-i="p1p">Конструктор с 73 деталями: меняйте конструкцию и сразу проверяйте.</p></li>
+      <li><span class="mono">02</span><h3 data-i="p2t">Напишите программу</h3><p data-i="p2p">Scratch-блоки или JavaScript. Запустите и смотрите, как робот едет.</p></li>
+      <li><span class="mono">03</span><h3 data-i="p3t">Нажмите «Автопилот»</h3><p data-i="p3p">Готовый маршрут проходит BIOGLOW за 80–100 секунд.</p></li>
+    </ol>
+    <p class="note mono" data-i="p_note">Физика приблизительная и не заменяет тренировку на настоящем столе.</p>
+  </section>
+
   <section class="cta" id="go">
-    <p class="eyebrow" data-i="c0">Готово к запуску</p>
-    <h2 class="huge split" data-i="c1">Стол накрыт. Нажмите <em>«Автопилот»</em>.</h2>
-    <a class="pill pill--lg magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="16" height="16" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.5"/></svg></a>
+    <div class="cta__box">
+      <p class="eyebrow mono" data-i="c0">Готово к запуску</p>
+      <h2 class="huge split" data-i="c1">Стол накрыт. Нажмите «Автопилот».</h2>
+      <a class="btn btn--ink btn--lg magnetic" href="https://pulsar-fll-sim.vercel.app"><span data-i="open">Открыть симулятор</span><svg width="16" height="16" viewBox="0 0 14 14" fill="none"><path d="M3 11 11 3M5 3h6v6" stroke="currentColor" stroke-width="1.6"/></svg></a>
+    </div>
   </section>
 
 </main>
 
 <footer class="foot">
-  <div class="foot__word" aria-hidden="true">Pulsar</div>
-  <div class="foot__row">
-    <span>© Pulsar · FLL</span>
-    <span class="foot__legal" data-i="legal">Независимый учебный проект. LEGO® и FIRST® являются товарными знаками их владельцев.</span>
-  </div>
+  <span class="foot__brand"><img src="img/logo.png" alt="" width="22" height="22">© Pulsar · FLL</span>
+  <span class="foot__legal" data-i="legal">Независимый учебный проект. LEGO® и FIRST® являются товарными знаками их владельцев.</span>
 </footer>
 
 <script src="vendor/gsap.min.js"></script>
 <script src="vendor/ScrollTrigger.min.js"></script>
 <script src="vendor/lenis.min.js"></script>
-<script src="gl.js"></script>
 <script src="main.js"></script>
 </body>
 </html>

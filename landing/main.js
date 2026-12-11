@@ -4,28 +4,40 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
-  /* ---------- language ---------- */
+  /* ---------- language (KK in HTML, RU here) ---------- */
   const KK = {
-    open: "Симуляторды ашу", cur: "Ашу",
-    n1: "Мүмкіндіктер", n2: "Автопилот", n3: "Бастау",
+    open: "Симуляторды ашу", seecode: "Кодты көру",
+    n1: "Мүмкіндіктер", n2: "Автопилот", n3: "Код",
+    ro_eye: "Автопилот", ro_t: "Бір батырма. Бүкіл трасса.",
+    ro_p: "Дайын маршрут BIOGLOW трассасын турнир жағдайында өтеді: тайғанау, гироскоп ауытқуы, дәл емес старт.",
+    m1: "уақыт", m2: "ұпай · орташа", ro_note: "маршрут сызбасы",
     eyebrow: "FLL · BIOGLOW · Симулятор",
-    h1: "Мың рет <em>жеңіліп</em> үйренуге болатын жарыс.",
+    h1: "Мың рет<br><mark>жеңіліп</mark> үйренуге<br>болатын жарыс.",
     sub: "FIRST LEGO League роботының физикалық симуляторы. Роботты құрастырыңыз, бағдарлама жазыңыз және BIOGLOW трассасын турнирге дейін жүргізіп көріңіз.",
-    scroll: "Төмен", live: "Тірі симулятор · 60 FPS",
-    s1: "BIOGLOW миссиясы", s2: "ең көп ұпай", s3: "секунд бір матч", s4: "робот детальдары",
+    fa: "Автопилот · BIOGLOW", live: "Тірі симулятор · 60 FPS",
     man: "Турнир екі жарым минут береді. Симулятор мыңдаған әрекет береді: арзанға қателесіңіз, әлсіз жерді табыңыз, ал үстелде робот сіз көргендей жүреді.",
-    f1t: "Үстелдегідей физика",
-    f1p: "Үйкеліс, доңғалақтың тайғанауы, гироскоп ауытқуы. Модельдер нағыз LEGO детальдарындай итеріледі, ілінеді және құлайды.",
-    f2t: "Бүкіл BIOGLOW трассасы",
-    f2p: "15 миссия, дәлдік жетондары және 2:30 таймер. Робот ұпайды қайда және неге жоғалтқаны көрінеді.",
-    f3t: "Блоктар немесе код",
-    f3p: "Scratch блоктары немесе JavaScript. Бір бағдарлама, бір робот, ол браузерде де, турнир жағдайында да бірдей жүреді.",
-    r_eye: "Автопилот",
-    r_t: "Бір батырма. Бүкіл трасса 80 секундта.",
-    r_p: "Дайын маршрут BIOGLOW трассасын турнир жағдайында өтеді: тайғанау, гироскоп ауытқуы, дәл емес старт.",
-    m1: "уақыт", m2: "ұпай · орташа", r_note: "маршрут сызбасы",
-    c0: "Іске қосуға дайын",
-    c1: "Үстел дайын. <em>«Автопилотты»</em> басыңыз.",
+    b_eye: "Ішінде не бар", b_t: "Турнирге дейін керектің бәрі.",
+    t1: "бүкіл трасса үстінен", t2: "трасса",
+    t2p: "BIOGLOW миссиясы, дәлдік жетондары және 2:30 таймер.",
+    t3: "физика", t3t: "Үстелдегідей",
+    t3p: "Үйкеліс, доңғалақтың тайғанауы, гироскоп ауытқуы. Модельдер нағыз детальдардай итеріледі және ілінеді.",
+    t4: "конструктор", t4p: "робот детальдары. Өз конструкцияңызды жинаңыз.",
+    t5: "бағдарлама", t5t: "Блоктар немесе код",
+    t6: "матч", t6p: "Бір матчқа 150 секунд, ең көп ұпай 520.",
+    r_eye: "Экрандар", r_t: "Бір симулятор. Бес көрініс.",
+    v1t: "Конструктор", v1p: "Роботты детальдардан құрастырып, жүктемені қалай ұстайтынын тексеріңіз.",
+    v2t: "BIOGLOW алаңы", v2p: "15 миссия, дәлдік жетондары және турнирдегідей таймер.",
+    v3t: "Бағдарлама", v3p: "Scratch блоктары немесе JavaScript, ал бағдарлама бір.",
+    v4t: "Автопилот жақыннан", v4p: "Камера роботтың артынан ереді, әр тайғанау көрінеді.",
+    v5t: "Бүкіл трасса", v5p: "Үстінен көрініс: робот ұпайды қайда және неге жоғалтқаны.",
+    k_eye: "Нағыз код", k_t: "Автопилот — қарапайым JavaScript.",
+    k_p: "BIOGLOW маршрутынан үзінді: бағытты ұстап түзу жүру. Жолдар қысқартылған, қалғаны өзгертусіз.",
+    p_eye: "Қалай жұмыс істейді", p_t: "Үш қадам.",
+    p1t: "Роботты құрастырыңыз", p1p: "73 детальді конструктор: конструкцияны өзгертіп, бірден тексеріңіз.",
+    p2t: "Бағдарлама жазыңыз", p2p: "Scratch блоктары немесе JavaScript. Іске қосыңыз да, робот қалай жүретінін қараңыз.",
+    p3t: "«Автопилотты» басыңыз", p3p: "Дайын маршрут BIOGLOW-ты 80–100 секундта өтеді.",
+    p_note: "Физика шамамен алынған және нағыз үстелдегі жаттығуды алмастырмайды.",
+    c0: "Іске қосуға дайын", c1: "Үстел дайын. «Автопилотты» басыңыз.",
     legal: "Тәуелсіз оқу жобасы. LEGO® және FIRST® өз иелерінің тауар белгілері.",
   };
   const els = $$("[data-i]");
@@ -34,48 +46,43 @@
     document.documentElement.lang = l;
     els.forEach((el, i) => (el.innerHTML = l === "kk" && KK[el.dataset.i] ? KK[el.dataset.i] : ruHTML[i]));
     $$(".lang span").forEach((s) => s.classList.toggle("on", s.dataset.l === l));
-    try { localStorage.setItem("lang", l); } catch {}
+    try { localStorage.setItem("lang4", l); } catch {}
   };
 
   /* ---------- text splitting ---------- */
-  const splitTextNodes = (node) => {
-    [...node.childNodes].forEach((ch) => {
-      if (ch.nodeType === 3) {
-        const frag = document.createDocumentFragment();
-        ch.textContent.split(/(\s+)/).forEach((tok) => {
-          if (!tok) return;
-          if (/^\s+$/.test(tok)) { frag.appendChild(document.createTextNode(" ")); return; }
-          const w = document.createElement("span");
-          w.className = "w";
-          [...tok].forEach((c) => { const s = document.createElement("span"); s.className = "c"; s.textContent = c; w.appendChild(s); });
-          frag.appendChild(w);
-        });
-        ch.replaceWith(frag);
-      } else if (ch.nodeType === 1) splitTextNodes(ch);
+  const walk = (node, fn) => [...node.childNodes].forEach((ch) => (ch.nodeType === 3 ? fn(ch) : ch.nodeType === 1 && walk(ch, fn)));
+  const splitChars = (t) => {
+    const frag = document.createDocumentFragment();
+    t.textContent.split(/(\s+)/).forEach((tok) => {
+      if (!tok) return;
+      if (/^\s+$/.test(tok)) { frag.appendChild(document.createTextNode(" ")); return; }
+      const w = document.createElement("span"); w.className = "w";
+      [...tok].forEach((c) => { const s = document.createElement("span"); s.className = "c"; s.textContent = c; w.appendChild(s); });
+      frag.appendChild(w);
     });
+    t.replaceWith(frag);
   };
-  const splitWords = (node) => {
-    [...node.childNodes].forEach((ch) => {
-      if (ch.nodeType === 3) {
-        const frag = document.createDocumentFragment();
-        ch.textContent.split(/(\s+)/).forEach((tok) => {
-          if (!tok) return;
-          if (/^\s+$/.test(tok)) { frag.appendChild(document.createTextNode(" ")); return; }
-          const s = document.createElement("span"); s.className = "wd"; s.textContent = tok; frag.appendChild(s);
-        });
-        ch.replaceWith(frag);
-      } else if (ch.nodeType === 1) splitWords(ch);
+  const splitWords = (t) => {
+    const frag = document.createDocumentFragment();
+    t.textContent.split(/(\s+)/).forEach((tok) => {
+      if (!tok) return;
+      if (/^\s+$/.test(tok)) { frag.appendChild(document.createTextNode(" ")); return; }
+      const s = document.createElement("span"); s.className = "wd"; s.textContent = tok; frag.appendChild(s);
     });
+    t.replaceWith(frag);
   };
-  const doSplit = () => {
-    $$(".split").forEach((el) => splitTextNodes(el));
-    $$(".words").forEach((el) => splitWords(el));
-  };
+  const doSplit = () => { $$(".split").forEach((e) => walk(e, splitChars)); $$(".words").forEach((e) => walk(e, splitWords)); };
 
   let stored = "ru";
-  try { stored = localStorage.getItem("lang") === "kk" ? "kk" : "ru"; } catch {}
+  try { stored = localStorage.getItem("lang4") === "kk" ? "kk" : "ru"; } catch {}
   if (stored === "kk") renderLang("kk");
   doSplit();
+
+  $(".lang").addEventListener("click", () => {
+    renderLang(document.documentElement.lang === "kk" ? "ru" : "kk");
+    doSplit();
+    if (window.initWords) { window.initWords(); ScrollTrigger.refresh(); }
+  });
 
   /* ---------- route path (mm -> image px) ---------- */
   const P = (x, z) => [10 + ((x + 1181) / 2362) * 1784, 6 + ((z + 571.5) / 1143) * 1017];
@@ -87,45 +94,22 @@
   ].map(([x, z]) => P(x, z));
   const rp = $("#rp"), rd = $("#rd");
   rp.setAttribute("d", pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" "));
-  const len = rp.getTotalLength();
-  rp.style.strokeDasharray = len;
+  const rlen = rp.getTotalLength();
+  rp.style.strokeDasharray = rlen;
   const setRoute = (p) => {
-    rp.style.strokeDashoffset = len * (1 - p);
-    const pt = rp.getPointAtLength(len * p);
+    rp.style.strokeDashoffset = rlen * (1 - p);
+    const pt = rp.getPointAtLength(rlen * p);
     rd.setAttribute("cx", pt.x); rd.setAttribute("cy", pt.y);
     $("#mt").textContent = Math.round(p * 80);
     $("#ms").textContent = Math.round(p * 303);
   };
 
-  /* ---------- features switch ---------- */
-  const imgs = $$(".frame > *"), items = $$(".item");
-  let cur = 0;
-  const featSwitch = (i, first) => {
-    if (!first && i !== cur) {
-      imgs.forEach((im) => im.classList.remove("was"));
-      imgs[cur].classList.remove("on");
-      imgs[cur].classList.add("was");
-    }
-    imgs[i].classList.add("on");
-    items.forEach((it, k) => it.classList.toggle("on", k === i));
-    $("#fc").textContent = "0" + (i + 1);
-    cur = i;
-  };
-  featSwitch(0, true);
-
-  /* ---------- language toggle (re-splits text) ---------- */
-  $(".lang").addEventListener("click", () => {
-    renderLang(document.documentElement.lang === "kk" ? "ru" : "kk");
-    doSplit();
-    if (window.ScrollTrigger) { initWords(); ScrollTrigger.refresh(); }
-  });
-
   /* ---------- no-motion fallback ---------- */
   if (reduce || !window.gsap) {
-    $(".intro")?.remove();
     $$("[data-n]").forEach((b) => (b.textContent = b.dataset.n));
     $$(".wd").forEach((w) => (w.style.opacity = 1));
     setRoute(1);
+    $$("video").forEach((v) => v.removeAttribute("autoplay"));
     return;
   }
 
@@ -138,122 +122,123 @@
   gsap.ticker.lagSmoothing(0);
   $$('a[href^="#"]').forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); lenis.scrollTo(a.getAttribute("href"), { duration: 1.6 }); }));
 
-  /* nav hide, progress bar, marquee velocity */
   const nav = $(".nav"), bar = $(".progress i");
   let lastY = 0;
-  const marq = $(".marquee__row");
-  const marqTween = gsap.to(marq, { xPercent: -50, duration: 45, ease: "none", repeat: -1 });
+  const ticker = $(".ticker__row");
+  const tickTween = gsap.to(ticker, { xPercent: -50, duration: 38, ease: "none", repeat: -1 });
   lenis.on("scroll", ({ scroll, velocity, limit }) => {
     nav.classList.toggle("hide", scroll > lastY && scroll > 240);
     lastY = scroll;
     bar.style.transform = `scaleX(${limit ? scroll / limit : 0})`;
-    marqTween.timeScale(1 + Math.min(Math.abs(velocity) * 0.25, 7) * (velocity < 0 ? -1 : 1));
-    gsap.to(marq, { skewX: Math.max(-8, Math.min(8, -velocity * 0.35)), duration: 0.6, overwrite: "auto" });
+    tickTween.timeScale(1 + Math.min(Math.abs(velocity) * 0.3, 8) * (velocity < 0 ? -1 : 1));
   });
 
   /* ---------- intro + hero ---------- */
   const heroChars = $$(".hero__title .c");
-  gsap.set(heroChars, { yPercent: 115, rotate: 5 });
-  gsap.set([".hero .eyebrow", ".hero__sub", ".hero__cta"], { opacity: 0, y: 22 });
-  gsap.set(".hero__img", { clipPath: "inset(18% 12% 0% 12% round 24px)", opacity: 0.001 });
-  gsap.set(".hero__img video", { scale: 1.25 });
-  gsap.set(".nav", { opacity: 0 });
+  gsap.set(heroChars, { yPercent: 118, rotate: 6 });
+  gsap.set([".hero .eyebrow", ".badge", ".hero__sub", ".hero__cta"], { opacity: 0, y: 20 });
+  gsap.set(".hero__card", { clipPath: "inset(20% 14% 0% 14% round 34px)", opacity: 0.001 });
+  gsap.set(".nav", { opacity: 0, y: -20 });
   const counter = $(".intro__num b"), co = { v: 0 };
   const tl = gsap.timeline();
-  tl.to(co, { v: 100, duration: 1.3, ease: "power2.inOut", onUpdate: () => (counter.textContent = Math.round(co.v)) })
-    .to(".intro__bar i", { scaleX: 1, duration: 1.3, ease: "power2.inOut" }, 0)
-    .to(".intro > *", { opacity: 0, y: -16, duration: 0.4, stagger: 0.04 })
-    .to(".intro", { yPercent: -100, duration: 1.0, ease: "power4.inOut" })
-    .to(".nav", { opacity: 1, duration: 0.8 }, "-=0.4")
-    .to(".hero .eyebrow", { opacity: 1, y: 0, duration: 0.9, ease: "power3.out" }, "-=0.7")
-    .to(heroChars, { yPercent: 0, rotate: 0, duration: 1.25, ease: "power4.out", stagger: { each: 0.018, from: "start" } }, "-=0.7")
-    .to([".hero__sub", ".hero__cta"], { opacity: 1, y: 0, duration: 1, ease: "power3.out", stagger: 0.1 }, "-=0.9")
-    .to(".hero__img", { opacity: 1, clipPath: "inset(0% 0% 0% 0% round 24px)", duration: 1.8, ease: "power4.out" }, "-=1.1")
-    .to(".hero__img video", { scale: 1, duration: 2.2, ease: "power3.out" }, "<");
+  tl.to(co, { v: 100, duration: 1.1, ease: "power2.inOut", onUpdate: () => (counter.textContent = Math.round(co.v)) })
+    .to(".intro__mark", { y: -20, duration: 0.5, ease: "power2.in" }, "+=0.1")
+    .to(".intro", { yPercent: -100, duration: 0.95, ease: "power4.inOut" }, "-=0.2")
+    .to(".nav", { opacity: 1, y: 0, duration: 0.8, ease: "power3.out" }, "-=0.35")
+    .to(".hero .eyebrow, .badge", { opacity: 1, y: 0, duration: 0.8, stagger: 0.08 }, "-=0.6")
+    .to(heroChars, { yPercent: 0, rotate: 0, duration: 1.2, ease: "power4.out", stagger: { each: 0.016 } }, "-=0.7")
+    .to([".hero__sub", ".hero__cta"], { opacity: 1, y: 0, duration: 0.9, ease: "power3.out", stagger: 0.1 }, "-=0.9")
+    .to(".hero__card", { opacity: 1, clipPath: "inset(0% 0% 0% 0% round 34px)", duration: 1.6, ease: "power4.out" }, "-=1");
   tl.eventCallback("onComplete", () => { $(".intro")?.remove(); ScrollTrigger.refresh(); });
 
-  /* hero: scroll parallax + pointer tilt */
-  gsap.to(".hero__img video", { yPercent: 7, ease: "none", scrollTrigger: { trigger: ".hero__stage", start: "top bottom", end: "bottom top", scrub: true } });
-  if (fine) {
-    const stage = $(".hero__stage"), card = $(".hero__img");
-    const rx = gsap.quickTo(card, "rotationX", { duration: 0.9, ease: "power3" });
-    const ry = gsap.quickTo(card, "rotationY", { duration: 0.9, ease: "power3" });
-    stage.addEventListener("pointermove", (e) => {
-      const r = stage.getBoundingClientRect();
-      ry(((e.clientX - r.left) / r.width - 0.5) * 7);
-      rx(-((e.clientY - r.top) / r.height - 0.5) * 5);
-    });
-    stage.addEventListener("pointerleave", () => { rx(0); ry(0); });
-  }
+  gsap.to(".hero__card video", { yPercent: 6, scale: 1.08, ease: "none", scrollTrigger: { trigger: ".hero__card", start: "top bottom", end: "bottom top", scrub: true } });
+  gsap.to(".float--a", { y: -50, ease: "none", scrollTrigger: { trigger: ".hero__card", start: "top bottom", end: "bottom top", scrub: 0.6 } });
+  gsap.to(".float--b", { y: 40, ease: "none", scrollTrigger: { trigger: ".hero__card", start: "top bottom", end: "bottom top", scrub: 0.6 } });
+  gsap.to(".hero__title", { yPercent: -8, ease: "none", scrollTrigger: { trigger: ".hero", start: "top top", end: "bottom top", scrub: true } });
 
-  /* ---------- videos: play only while visible ---------- */
-  $$("video").forEach((v) => {
-    new IntersectionObserver(([e]) => (e.isIntersecting ? v.play().catch(() => {}) : v.pause()), { threshold: 0.15 }).observe(v);
+  /* ---------- videos play only while visible ---------- */
+  $$("video").forEach((v) => new IntersectionObserver(([e]) => (e.isIntersecting ? v.play().catch(() => {}) : v.pause()), { threshold: 0.15 }).observe(v));
+
+  /* ---------- statement ---------- */
+  let wordsST;
+  window.initWords = function initWords() {
+    wordsST?.scrollTrigger?.kill(); wordsST?.kill();
+    wordsST = gsap.fromTo(".statement .wd", { opacity: 0.14 }, {
+      opacity: 1, ease: "none", stagger: 0.12,
+      scrollTrigger: { trigger: ".statement", start: "top 72%", end: "bottom 62%", scrub: 0.5 },
+    });
+  };
+  window.initWords();
+
+  /* ---------- section heads ---------- */
+  $$(".sec-head").forEach((h) => {
+    const chars = $$(".c", h);
+    gsap.set(chars, { yPercent: 115 });
+    gsap.to(chars, { yPercent: 0, duration: 1.1, ease: "power4.out", stagger: 0.012, scrollTrigger: { trigger: h, start: "top 82%" } });
+    gsap.from($(".eyebrow", h), { opacity: 0, x: -20, duration: 0.8, scrollTrigger: { trigger: h, start: "top 86%" } });
   });
 
-  /* ---------- stats ---------- */
+  /* ---------- bento ---------- */
+  gsap.from(".tile", { opacity: 0, y: 70, scale: 0.96, duration: 1.1, ease: "power3.out", stagger: 0.09, scrollTrigger: { trigger: ".grid", start: "top 82%" } });
   $$("[data-n]").forEach((b) => {
     const n = +b.dataset.n, o = { v: 0 };
-    ScrollTrigger.create({
-      trigger: b, start: "top 90%", once: true,
-      onEnter: () => gsap.to(o, { v: n, duration: 2, ease: "power3.out", onUpdate: () => (b.textContent = Math.round(o.v)) }),
-    });
+    ScrollTrigger.create({ trigger: b, start: "top 92%", once: true, onEnter: () => gsap.to(o, { v: n, duration: 2.2, ease: "power3.out", onUpdate: () => (b.textContent = Math.round(o.v)) }) });
   });
-  gsap.from(".stat", { opacity: 0, y: 36, duration: 1.1, ease: "power3.out", stagger: 0.1, scrollTrigger: { trigger: ".stats", start: "top 88%" } });
-
-  /* ---------- manifesto: words light up with scroll ---------- */
-  let wordsST;
-  function initWords() {
-    wordsST?.scrollTrigger?.kill(); wordsST?.kill();
-    wordsST = gsap.fromTo(".manifesto .wd", { opacity: 0.16 }, {
-      opacity: 1, ease: "none", stagger: 0.12,
-      scrollTrigger: { trigger: ".manifesto", start: "top 72%", end: "bottom 62%", scrub: 0.5 },
-    });
-  }
-  initWords();
-
-  /* ---------- features ---------- */
-  items.forEach((it, i) =>
-    ScrollTrigger.create({ trigger: it, start: "top 62%", end: "bottom 62%", onToggle: (s) => s.isActive && featSwitch(i) })
-  );
 
   /* ---------- route: pinned, scrubbed ---------- */
   setRoute(0);
-  const routeChars = $$(".route .split .c");
-  gsap.set(routeChars, { yPercent: 115 });
-  gsap.to(routeChars, { yPercent: 0, duration: 1.1, ease: "power4.out", stagger: 0.012, scrollTrigger: { trigger: ".route", start: "top 70%" } });
   ScrollTrigger.create({
-    trigger: ".route__stage", start: "top top", end: "+=230%", pin: true, scrub: 0.6, anticipatePin: 1,
+    trigger: ".route__stage", start: "top top", end: "+=220%", pin: true, scrub: 0.6, anticipatePin: 1,
     onUpdate: (s) => setRoute(Math.min(1, Math.max(0, (s.progress - 0.04) / 0.9))),
   });
 
-  /* ---------- cta + footer ---------- */
+  /* ---------- horizontal states ---------- */
+  const track = $(".hs__track"), hbar = $(".hs__bar i"), cards = $$(".card");
+  const dist = () => Math.max(0, track.scrollWidth - innerWidth + 2 * parseFloat(getComputedStyle(track).paddingLeft));
+  gsap.set(cards, { opacity: 0.55, scale: 0.97 });
+  gsap.to(track, {
+    x: () => -dist(), ease: "none",
+    scrollTrigger: {
+      trigger: ".hs__pin", start: "top top", end: () => "+=" + (dist() + innerHeight * 0.3), pin: true, scrub: 0.6, invalidateOnRefresh: true, anticipatePin: 1,
+      onUpdate: (s) => {
+        hbar.style.transform = `scaleX(${s.progress})`;
+        const mid = innerWidth * 0.55;
+        cards.forEach((c) => {
+          const r = c.getBoundingClientRect();
+          const on = r.left < mid && r.right > mid * 0.7;
+          gsap.to(c, { opacity: on ? 1 : 0.55, scale: on ? 1 : 0.97, duration: 0.5, overwrite: "auto" });
+        });
+      },
+    },
+  });
+
+  /* ---------- code lines ---------- */
+  gsap.from(".java .ln", { opacity: 0, x: -24, duration: 0.7, ease: "power3.out", stagger: 0.09, scrollTrigger: { trigger: ".java", start: "top 78%" } });
+  gsap.from(".code__side > *", { opacity: 0, y: 30, duration: 0.9, stagger: 0.12, ease: "power3.out", scrollTrigger: { trigger: ".code__box", start: "top 78%" } });
+
+  /* ---------- steps ---------- */
+  gsap.from(".steps__list li", { opacity: 0, y: 40, duration: 1, ease: "power3.out", stagger: 0.15, scrollTrigger: { trigger: ".steps__list", start: "top 85%" } });
+
+  /* ---------- cta ---------- */
   const ctaChars = $$(".cta .split .c");
-  gsap.set(ctaChars, { yPercent: 115, rotate: 4 });
-  gsap.to(ctaChars, { yPercent: 0, rotate: 0, duration: 1.3, ease: "power4.out", stagger: 0.016, scrollTrigger: { trigger: ".cta", start: "top 62%" } });
-  gsap.from([".cta .eyebrow", ".cta .pill"], { opacity: 0, y: 26, duration: 1, ease: "power3.out", stagger: 0.25, scrollTrigger: { trigger: ".cta", start: "top 58%" } });
-  gsap.from(".foot__word", { yPercent: 35, opacity: 0, ease: "none", scrollTrigger: { trigger: ".foot", start: "top bottom", end: "top 40%", scrub: true } });
+  gsap.set(ctaChars, { yPercent: 118, rotate: 5 });
+  gsap.fromTo(".cta__box", { scale: 0.9, borderRadius: 90 }, { scale: 1, borderRadius: 48, ease: "none", scrollTrigger: { trigger: ".cta", start: "top 95%", end: "top 30%", scrub: true } });
+  gsap.to(ctaChars, { yPercent: 0, rotate: 0, duration: 1.3, ease: "power4.out", stagger: 0.02, scrollTrigger: { trigger: ".cta", start: "top 60%" } });
+  gsap.from([".cta .eyebrow", ".cta .btn"], { opacity: 0, y: 24, duration: 1, stagger: 0.2, ease: "power3.out", scrollTrigger: { trigger: ".cta", start: "top 55%" } });
 
   /* ---------- cursor + magnetic ---------- */
   if (fine) {
-    const cur = $(".cur"), dot = $(".cur__dot"), ring = $(".cur__ring");
-    const dx = gsap.quickTo(dot, "x", { duration: 0.12, ease: "power3" }), dy = gsap.quickTo(dot, "y", { duration: 0.12, ease: "power3" });
-    const rx = gsap.quickTo(ring, "x", { duration: 0.55, ease: "power3" }), ry = gsap.quickTo(ring, "y", { duration: 0.55, ease: "power3" });
-    addEventListener("pointermove", (e) => { dx(e.clientX); dy(e.clientY); rx(e.clientX); ry(e.clientY); });
-    document.addEventListener("pointerover", (e) => {
-      const t = e.target.closest("a,button");
-      cur.classList.toggle("hot", !!t && t.classList.contains("pill"));
-      cur.classList.toggle("link", !!t && !t.classList.contains("pill"));
-    });
+    const cur = $(".cur");
+    const qx = gsap.quickTo(cur, "x", { duration: 0.35, ease: "power3" }), qy = gsap.quickTo(cur, "y", { duration: 0.35, ease: "power3" });
+    addEventListener("pointermove", (e) => { qx(e.clientX); qy(e.clientY); });
+    document.addEventListener("pointerover", (e) => cur.classList.toggle("big", !!e.target.closest("a,button")));
     $$(".magnetic").forEach((b) => {
-      const qx = gsap.quickTo(b, "x", { duration: 0.5, ease: "power3" });
-      const qy = gsap.quickTo(b, "y", { duration: 0.5, ease: "power3" });
+      const mx = gsap.quickTo(b, "x", { duration: 0.5, ease: "power3" }), my = gsap.quickTo(b, "y", { duration: 0.5, ease: "power3" });
       b.addEventListener("pointermove", (e) => {
         const r = b.getBoundingClientRect();
-        qx((e.clientX - (r.left + r.width / 2)) * 0.28);
-        qy((e.clientY - (r.top + r.height / 2)) * 0.28);
+        mx((e.clientX - (r.left + r.width / 2)) * 0.3); my((e.clientY - (r.top + r.height / 2)) * 0.3);
       });
-      b.addEventListener("pointerleave", () => { qx(0); qy(0); });
+      b.addEventListener("pointerleave", () => { mx(0); my(0); });
     });
   }
 })();
