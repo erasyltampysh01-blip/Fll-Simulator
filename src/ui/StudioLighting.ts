@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GraphicsQuality } from "../physics/conditions";
 
 /**
@@ -22,6 +23,7 @@ export const STUDIO_VISUALS = {
   shadowBias: -0.00018,
   shadowNormalBias: 0.0055,
   shadowRadius: 2.0,
+  /** Shadow map width; height follows the frustum's aspect so texels stay square (no wasted rows). */
   shadowSizeHigh: 2048,
   shadowSizeFast: 1024,
   maxDprHigh: 1.75,
@@ -121,7 +123,7 @@ export function setupStudioLighting(renderer: THREE.WebGLRenderer, scene: THREE.
   const keyLight = new THREE.DirectionalLight(STUDIO_VISUALS.keyHex, STUDIO_VISUALS.keyIntensity);
   keyLight.position.set(...STUDIO_VISUALS.keyPosition);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(STUDIO_VISUALS.shadowSizeHigh, STUDIO_VISUALS.shadowSizeHigh);
+  keyLight.shadow.mapSize.set(STUDIO_VISUALS.shadowSizeHigh, shadowHeight(STUDIO_VISUALS.shadowSizeHigh));
   Object.assign(keyLight.shadow.camera, STUDIO_VISUALS.shadowFrustum);
   keyLight.shadow.bias = STUDIO_VISUALS.shadowBias;
   keyLight.shadow.normalBias = STUDIO_VISUALS.shadowNormalBias;
@@ -145,7 +147,7 @@ export function setupStudioLighting(renderer: THREE.WebGLRenderer, scene: THREE.
       r.setPixelRatio(dpr);
       const sz = fast ? STUDIO_VISUALS.shadowSizeFast : STUDIO_VISUALS.shadowSizeHigh;
       if (keyLight.shadow.mapSize.x !== sz) {
-        keyLight.shadow.mapSize.set(sz, sz);
+        keyLight.shadow.mapSize.set(sz, shadowHeight(sz));
         keyLight.shadow.map?.dispose();
         keyLight.shadow.map = null;
       }
@@ -155,6 +157,11 @@ export function setupStudioLighting(renderer: THREE.WebGLRenderer, scene: THREE.
       envRT.dispose();
     },
   };
+}
+
+function shadowHeight(width: number): number {
+  const f = STUDIO_VISUALS.shadowFrustum;
+  return Math.ceil((width * (f.top - f.bottom)) / (f.right - f.left) / 16) * 16;
 }
 
 /** Share the same balanced studio IBL with the 3D Robot Editor scene. */
@@ -512,7 +519,55 @@ function buildRoboticsRoom(scene: THREE.Scene) {
   }
   slab(2.12, 0.04, 0.04, tableSteel, 0, floorY + 0.2, 0);
 
-  scene.add(room);
+  scene.add(mergeStaticByMaterial(room));
+}
+
+/**
+ * The room is ~300 small static meshes; drawn one by one they cost ~300 draw calls a frame.
+ * Bake every mesh into world space and merge those that share a material: a handful of draw calls.
+ */
+function mergeStaticByMaterial(room: THREE.Group): THREE.Group {
+  room.updateMatrixWorld(true);
+  const byMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; receive: boolean }>();
+  room.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || Array.isArray(m.material)) return;
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== "position" && name !== "normal" && name !== "uv") g.deleteAttribute(name);
+    }
+    g.applyMatrix4(m.matrixWorld);
+    let e = byMat.get(m.material);
+    if (!e) byMat.set(m.material, (e = { geos: [], cast: false, receive: false }));
+    e.geos.push(g);
+    e.cast ||= m.castShadow;
+    e.receive ||= m.receiveShadow;
+  });
+  const merged = new THREE.Group();
+  merged.name = room.name;
+  for (const [mat, e] of byMat) {
+    const geo = mergeGeometries(e.geos, false);
+    for (const g of e.geos) g.dispose();
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, cheapRoomMaterial(mat));
+    // Everything in the room is behind the table: drawing it last lets the depth test skip the
+    // pixels the table, mat and models already cover (it used to be shaded and then overdrawn).
+    mesh.renderOrder = 10;
+    mesh.castShadow = e.cast;
+    mesh.receiveShadow = e.receive;
+    mesh.matrixAutoUpdate = false;
+    merged.add(mesh);
+  }
+  merged.matrixAutoUpdate = false;
+  return merged;
+}
+
+/** The room receives no shadows and is only backdrop: Lambert looks the same there at a fraction of PBR's per-pixel cost. */
+function cheapRoomMaterial(mat: THREE.Material): THREE.Material {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+  const lambert = new THREE.MeshLambertMaterial({ color: mat.color, map: mat.map, side: mat.side });
+  mat.dispose();
+  return lambert;
 }
 
 function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, srgb = true): THREE.CanvasTexture {

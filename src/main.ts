@@ -38,6 +38,7 @@ import { ReplayRecorder } from "./ui/ReplayRecorder";
 import { SeededRNG } from "./physics/rng";
 import { MAT } from "./field/dimensions";
 import { applyStudioEnvironmentToEditor, setupStudioLighting } from "./ui/StudioLighting";
+import { AdaptiveResolution } from "./ui/AdaptiveResolution";
 
 const SEASON_STORAGE_KEY = "fll.season.v1";
 
@@ -306,9 +307,11 @@ export async function start() {
 
   const matchPanel = new MatchPanel(stage, match, { onPractice: () => resetAll() });
 
+  const adaptiveRes = new AdaptiveResolution(renderer);
   const applyQuality = (q: SimConditions["quality"]) => {
     const fast = q === "fast";
     studio.applyQuality(renderer, q);
+    adaptiveRes.reset(renderer.getPixelRatio());
     decor.setFastShadows(fast);
   };
   applyQuality(conditions.quality);
@@ -447,6 +450,8 @@ export async function start() {
   if (import.meta.env.DEV) {
     Object.assign(window, {
       __sim: {
+        renderer,
+        scene,
         get robot() {
           return robot;
         },
@@ -628,6 +633,7 @@ export async function start() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     renderer.setSize(w, h, false);
+    adaptiveRes.reset();
     rig.resize(w, h);
     editor.resize(w, h);
   };
@@ -656,6 +662,7 @@ export async function start() {
     // Gentle rAF delta filter eliminates 3-step / 5-step cadence judder while staying responsive
     smoothFrame = rawFrame > 0.002 && rawFrame < 0.05 ? smoothFrame * 0.65 + rawFrame * 0.35 : rawFrame;
     const frame = smoothFrame;
+    adaptiveRes.frame(rawFrame);
     if (mode === "editor") {
       editor.frame();
       renderer.shadowMap.needsUpdate = true;
