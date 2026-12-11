@@ -98,7 +98,7 @@
   };
 
   /* ---------- features switch ---------- */
-  const imgs = $$(".frame img"), items = $$(".item");
+  const imgs = $$(".frame > *"), items = $$(".item");
   let cur = 0;
   const featSwitch = (i, first) => {
     if (!first && i !== cur) {
@@ -156,7 +156,7 @@
   gsap.set(heroChars, { yPercent: 115, rotate: 5 });
   gsap.set([".hero .eyebrow", ".hero__sub", ".hero__cta"], { opacity: 0, y: 22 });
   gsap.set(".hero__img", { clipPath: "inset(18% 12% 0% 12% round 24px)", opacity: 0.001 });
-  gsap.set(".hero__img img", { scale: 1.25 });
+  gsap.set(".hero__img video", { scale: 1.25 });
   gsap.set(".nav", { opacity: 0 });
   const counter = $(".intro__num b"), co = { v: 0 };
   const tl = gsap.timeline();
@@ -169,11 +169,11 @@
     .to(heroChars, { yPercent: 0, rotate: 0, duration: 1.25, ease: "power4.out", stagger: { each: 0.018, from: "start" } }, "-=0.7")
     .to([".hero__sub", ".hero__cta"], { opacity: 1, y: 0, duration: 1, ease: "power3.out", stagger: 0.1 }, "-=0.9")
     .to(".hero__img", { opacity: 1, clipPath: "inset(0% 0% 0% 0% round 24px)", duration: 1.8, ease: "power4.out" }, "-=1.1")
-    .to(".hero__img img", { scale: 1, duration: 2.2, ease: "power3.out" }, "<");
+    .to(".hero__img video", { scale: 1, duration: 2.2, ease: "power3.out" }, "<");
   tl.eventCallback("onComplete", () => { $(".intro")?.remove(); ScrollTrigger.refresh(); });
 
   /* hero: scroll parallax + pointer tilt */
-  gsap.to(".hero__img img", { yPercent: 7, ease: "none", scrollTrigger: { trigger: ".hero__stage", start: "top bottom", end: "bottom top", scrub: true } });
+  gsap.to(".hero__img video", { yPercent: 7, ease: "none", scrollTrigger: { trigger: ".hero__stage", start: "top bottom", end: "bottom top", scrub: true } });
   if (fine) {
     const stage = $(".hero__stage"), card = $(".hero__img");
     const rx = gsap.quickTo(card, "rotationX", { duration: 0.9, ease: "power3" });
@@ -185,6 +185,11 @@
     });
     stage.addEventListener("pointerleave", () => { rx(0); ry(0); });
   }
+
+  /* ---------- videos: play only while visible ---------- */
+  $$("video").forEach((v) => {
+    new IntersectionObserver(([e]) => (e.isIntersecting ? v.play().catch(() => {}) : v.pause()), { threshold: 0.15 }).observe(v);
+  });
 
   /* ---------- stats ---------- */
   $$("[data-n]").forEach((b) => {
